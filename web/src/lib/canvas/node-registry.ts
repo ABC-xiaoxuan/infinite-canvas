@@ -49,7 +49,7 @@ export function isRegisteredNodeType(type: string) {
 
 const FALLBACK_SPEC = { width: 340, height: 240, title: i18n.t("canvas.node.node"), metadata: {} as CanvasNodeDefinition["defaultMetadata"] };
 
-// Provide default size, title, and metadata shared by createCanvasNode and agent operations.
+// Provide default size, title, and metadata shared by createCanvasNode.
 export function getNodeSpec(type: string) {
     const def = definitions.get(type);
     if (!def) return FALLBACK_SPEC;

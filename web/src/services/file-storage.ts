@@ -2,6 +2,7 @@ import localforage from "localforage";
 import { nanoid } from "nanoid";
 
 import { withLocalProxy } from "@/stores/use-config-store";
+import { fetchServerBlobForStorageKey, uploadFileForStorageKey } from "@/services/server-sync";
 
 export type UploadedFile = { url: string; storageKey: string; bytes: number; mimeType: string; width?: number; height?: number; durationMs?: number };
 
@@ -12,6 +13,7 @@ export async function uploadMediaFile(input: string | Blob, prefix = "file"): Pr
     const blob = typeof input === "string" ? await (await fetch(withLocalProxy(input))).blob() : input;
     const storageKey = `${prefix}:${nanoid()}`;
     await store.setItem(storageKey, blob);
+    uploadFileForStorageKey(storageKey, () => store.getItem<Blob>(storageKey));
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
     const meta = blob.type.startsWith("video/") ? await readVideoMeta(url) : blob.type.startsWith("audio/") ? await readAudioMeta(url) : {};
@@ -22,7 +24,7 @@ export async function resolveMediaUrl(storageKey?: string, fallback = "") {
     if (!storageKey) return fallback;
     const cached = objectUrls.get(storageKey);
     if (cached) return cached;
-    const blob = await store.getItem<Blob>(storageKey);
+    const blob = (await store.getItem<Blob>(storageKey)) || (await fetchServerBlobForStorageKey(storageKey));
     if (!blob) return fallback;
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
@@ -30,11 +32,12 @@ export async function resolveMediaUrl(storageKey?: string, fallback = "") {
 }
 
 export async function getMediaBlob(storageKey: string) {
-    return store.getItem<Blob>(storageKey);
+    return (await store.getItem<Blob>(storageKey)) || (await fetchServerBlobForStorageKey(storageKey));
 }
 
 export async function setMediaBlob(storageKey: string, blob: Blob) {
     await store.setItem(storageKey, blob);
+    uploadFileForStorageKey(storageKey, () => store.getItem<Blob>(storageKey));
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
     return url;

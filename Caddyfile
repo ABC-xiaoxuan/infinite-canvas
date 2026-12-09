@@ -1,0 +1,6 @@
+{$DOMAIN} {
+	encode gzip
+
+	# 前端静态资源与 API 同源，Cookie 无需跨站配置。
+	reverse_proxy app:3000
+}

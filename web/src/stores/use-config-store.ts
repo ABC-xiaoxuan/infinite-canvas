@@ -4,6 +4,8 @@ import { persist } from "zustand/middleware";
 import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
+import { serverFetch, serverJsonInit } from "@/services/api/server-client";
+import { useUserStore } from "@/stores/use-user-store";
 
 export type ApiCallFormat = "openai" | "gemini";
 export type ModelCapability = "image" | "video" | "text" | "audio";
@@ -58,14 +60,7 @@ export type AiConfig = {
     autoFocusOnSelect: boolean;
 };
 
-export type WebdavSyncConfig = {
-    url: string;
-    username: string;
-    password: string;
-    directory: string;
-    lastSyncedAt: string;
-};
-export type ConfigTabKey = "channels" | "local-proxy" | "preferences" | "prompt-sources" | "webdav" | "local-storage";
+export type ConfigTabKey = "channels" | "local-proxy" | "preferences" | "prompt-sources" | "local-storage";
 
 export type ChannelCredentialsImportResult = {
     status: "created" | "updated" | "missing-base-url" | "invalid-base-url";
@@ -127,23 +122,13 @@ export const defaultConfig: AiConfig = {
     autoFocusOnSelect: false,
 };
 
-export const defaultWebdavSyncConfig: WebdavSyncConfig = {
-    url: "",
-    username: "",
-    password: "",
-    directory: "infinite-canvas",
-    lastSyncedAt: "",
-};
-
 type ConfigStore = {
     config: AiConfig;
-    webdav: WebdavSyncConfig;
     isConfigOpen: boolean;
     configTab: ConfigTabKey;
     shouldPromptContinue: boolean;
     updateConfig: <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
     importChannelCredentials: (input: { baseUrl?: string | null; apiKey?: string | null }) => ChannelCredentialsImportResult;
-    updateWebdavConfig: <K extends keyof WebdavSyncConfig>(key: K, value: WebdavSyncConfig[K]) => void;
     isAiConfigReady: (config: AiConfig, model: string) => boolean;
     openConfigDialog: (shouldPromptContinue?: boolean, tab?: ConfigTabKey) => void;
     setConfigDialogOpen: (isOpen: boolean) => void;
@@ -216,30 +201,27 @@ export const useConfigStore = create<ConfigStore>()(
     persist(
         (set, get) => ({
             config: defaultConfig,
-            webdav: defaultWebdavSyncConfig,
             isConfigOpen: false,
             configTab: "channels",
             shouldPromptContinue: false,
-            updateConfig: (key, value) =>
+            updateConfig: (key, value) => {
                 set((state) => ({
                     config: {
                         ...state.config,
                         [key]: value,
                     },
-                })),
+                }));
+                scheduleConfigPush();
+            },
             importChannelCredentials: (input) => {
                 const currentConfig = get().config;
                 const result = upsertChannelCredentials(currentConfig, input);
-                if (result.config !== currentConfig) set({ config: result.config });
+                if (result.config !== currentConfig) {
+                    set({ config: result.config });
+                    scheduleConfigPush();
+                }
                 return { status: result.status, channelName: result.channelName };
             },
-            updateWebdavConfig: (key, value) =>
-                set((state) => ({
-                    webdav: {
-                        ...state.webdav,
-                        [key]: value,
-                    },
-                })),
             isAiConfigReady: (config, model) => isAiConfigReady(config, model),
             openConfigDialog: (shouldPromptContinue = false, configTab = "channels") => set({ isConfigOpen: true, shouldPromptContinue, configTab }),
             setConfigDialogOpen: (isConfigOpen) => set({ isConfigOpen }),
@@ -247,18 +229,16 @@ export const useConfigStore = create<ConfigStore>()(
         }),
         {
             name: CONFIG_STORE_KEY,
-            partialize: (state) => ({ config: state.config, webdav: state.webdav }),
+            partialize: (state) => ({ config: state.config }),
             merge: (persisted, current) => {
                 const persistedState = (persisted || {}) as Partial<ConfigStore>;
                 const persistedConfig = (persistedState.config || {}) as Partial<AiConfig>;
-                const persistedWebdav = (persistedState.webdav || {}) as Partial<WebdavSyncConfig>;
                 const config = { ...defaultConfig, ...persistedConfig };
                 if (!Array.isArray(persistedConfig.channels)) config.channels = [];
                 const channels = normalizeChannels(config);
                 const models = modelOptionsFromChannels(channels);
                 return {
                     ...current,
-                    webdav: { ...defaultWebdavSyncConfig, ...persistedWebdav },
                     config: {
                         ...config,
                         channelMode: "local",
@@ -294,6 +274,33 @@ export const useConfigStore = create<ConfigStore>()(
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);
     return useMemo(() => ({ ...config, channelMode: "local" as const }), [config]);
+}
+
+/** Push the whole config to the storage server (last-write-wins), debounced while the user edits. */
+let configPushTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleConfigPush() {
+    if (configPushTimer) clearTimeout(configPushTimer);
+    configPushTimer = setTimeout(() => {
+        configPushTimer = null;
+        const { config } = useConfigStore.getState();
+        void serverFetch("/api/config", serverJsonInit("PUT", { config })).catch(() => {
+            // Keep the local value; the next change will retry the upload.
+        });
+    }, 600);
+}
+
+/** Pull the server-side config once after login and apply it when newer than the local snapshot. */
+export async function syncConfigFromServer() {
+    try {
+        const data = await serverFetch<{ config: AiConfig | null }>("/api/config");
+        if (!data.config) {
+            scheduleConfigPush();
+            return;
+        }
+        useConfigStore.setState({ config: data.config });
+    } catch {
+        // Server unreachable: keep the local persisted config.
+    }
 }
 
 /** Normalize a mixed list of raw model names or model objects into deduped ChannelModel entries. */
@@ -504,4 +511,19 @@ export function withLocalProxy(url: string) {
     const base = normalizeLocalProxyUrl(proxyUrl);
     if (!base || url.startsWith(`${base}/`)) return url;
     return `${base}/${url}`;
+}
+
+/** Route an AI request through the storage server so API keys never reach the browser. */
+export function withServerAiProxy(url: string) {
+    if (!/^https?:\/\//i.test(url)) return withLocalProxy(url);
+    return `/api/ai/proxy?url=${encodeURIComponent(url)}`;
+}
+
+/**
+ * Unified AI request entry: signed-in users go through the server proxy (keys stay
+ * on the server); otherwise fall back to direct requests with the local proxy.
+ */
+export function withAiProxy(url: string) {
+    if (useUserStore.getState().user) return withServerAiProxy(url);
+    return withLocalProxy(url);
 }

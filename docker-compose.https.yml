@@ -1,0 +1,23 @@
+# 可选：Caddy 反向代理，自动申请并续期 HTTPS 证书。
+# 用法：DOMAIN=canvas.example.com ACME_EMAIL=you@example.com docker compose --profile https up -d
+# 启用后通过 https://域名 访问，Caddy 同时反代 /api 到存储服务。
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: infinite-canvas-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN to your domain}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

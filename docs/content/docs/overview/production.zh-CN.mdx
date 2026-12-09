@@ -1,0 +1,58 @@
+---
+title: 生产部署
+description: 自托管的 HTTPS、备份与运维说明
+---
+
+# 生产部署
+
+## 使用 Caddy 启用 HTTPS
+
+仓库自带可选的 Caddy 反向代理，自动申请并续期 Let's Encrypt 证书：
+
+```bash
+DOMAIN=canvas.example.com ACME_EMAIL=you@example.com \
+docker compose -f docker-compose.yml -f docker-compose.https.yml --profile https up -d
+```
+
+要求：
+
+- 80 和 443 端口需要可以从公网访问。
+- `DOMAIN` 必须解析到运行本服务的主机。
+- `ACME_EMAIL` 可选，但建议填写以便接收证书到期通知。
+
+Caddy 把所有请求（前端和 `/api`）都代理给 app 容器，会话 Cookie 保持第一方。
+切换到 HTTPS 后请通过 `https://你的域名` 访问并重新登录一次；浏览器不会把旧的
+HTTP Cookie 发送到 HTTPS 站点。
+
+## 内置备份
+
+存储服务会自动备份 SQLite 数据库：
+
+- 启动时备份一次，之后每 24 小时备份一次。
+- 备份写入 `data/backups/app-<时间戳>.db`（使用 `VACUUM INTO` 一致性快照，
+  服务器运行期间备份也安全）。
+- 默认保留最近 7 份，可通过 `BACKUP_KEEP` 环境变量调整。
+
+管理员可以在管理后台（存储用量页签）查看备份列表并手动触发备份。恢复方法：
+停止服务后用备份文件替换 `data/app.db` —— `data/files/` 目录按内容寻址、
+各备份共享，恢复时请连同该目录一起保留。
+
+## 环境变量
+
+| 变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `INVITE_CODE` | 空 | 初始邀请码；管理后台设置的值会覆盖它 |
+| `SESSION_TTL_DAYS` | `30` | 会话 Cookie 有效期（天） |
+| `MAX_UPLOAD_MB` | `100` | 单文件上传上限 |
+| `BACKUP_KEEP` | `7` | 备份保留份数 |
+| `DATA_DIR` | `./data` | 数据库、文件与备份目录 |
+| `PORT` | `8787` | 存储服务监听端口 |
+
+## 安全清单
+
+- 生产环境务必走 HTTPS（见上文）；会话 Cookie 已是 `SameSite=Lax` 加
+  `HttpOnly`，但仍应只在 TLS 上传输。
+- 首次登录后修改初始管理员密码。
+- 不打算接受注册时保持 `INVITE_CODE` 为空；注册可随时在管理后台开关。
+- 定期备份整个 `data/` 目录（数据库加文件）；内置备份只备份数据库，不复制
+  二进制文件本体，条件允许时对整个数据卷做快照。

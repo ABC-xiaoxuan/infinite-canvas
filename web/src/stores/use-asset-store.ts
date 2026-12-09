@@ -3,8 +3,9 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 
 import { nanoid } from "nanoid";
 import { localForageStorage } from "@/lib/localforage-storage";
-import { cleanupUnusedImages, ensureImagePreview, previewUrlFor, resolveImageUrl, uploadImage } from "@/services/image-storage";
-import { cleanupUnusedMedia, resolveMediaUrl } from "@/services/file-storage";
+import { cleanupUnusedImages, ensureImagePreview, getImageBlob, previewUrlFor, resolveImageUrl, uploadImage } from "@/services/image-storage";
+import { cleanupUnusedMedia, getMediaBlob, resolveMediaUrl } from "@/services/file-storage";
+import { scheduleAssetDelete, scheduleAssetPush, serializeAssetForServer } from "@/services/server-sync";
 
 export type AssetKind = "text" | "image" | "video";
 export type TextAsset = AssetBase<"text"> & { data: { content: string } };
@@ -33,6 +34,8 @@ type AssetStore = {
     removeAsset: (id: string) => void;
     replaceAssets: (assets: Asset[]) => void;
     cleanupImages: (extra?: unknown) => void;
+    /** Pull server assets once after login; server version wins when newer. */
+    syncFromServer: () => Promise<void>;
 };
 
 // 卡片用缩略图渲染，自定义封面（远程地址或单独上传的封面）保持原样。
@@ -43,6 +46,15 @@ export function assetCoverUrl(asset: Asset) {
 }
 
 const ASSET_STORE_KEY = "infinite-canvas:asset_store";
+
+/** Fire-and-forget server upload for one asset (metadata + files), debounced per id. */
+function pushAsset(get: () => AssetStore, id: string) {
+    scheduleAssetPush(id, () => {
+        const asset = get().assets.find((item) => item.id === id);
+        if (!asset) return null;
+        return serializeAssetForServer(asset, async (storageKey) => (await getImageBlob(storageKey)) || (await getMediaBlob(storageKey)));
+    });
+}
 
 const assetStorage: PersistStorage<AssetStore> = {
     getItem: async (name) => {
@@ -81,19 +93,54 @@ export const useAssetStore = create<AssetStore>()(
                 const now = new Date().toISOString();
                 const id = nanoid();
                 set((state) => ({ assets: [{ ...asset, id, createdAt: now, updatedAt: now } as Asset, ...state.assets] }));
+                pushAsset(get, id);
                 return id;
             },
-            updateAsset: (id, patch) =>
+            updateAsset: (id, patch) => {
                 set((state) => ({
                     assets: state.assets.map((asset) => (asset.id === id ? ({ ...asset, ...patch, updatedAt: new Date().toISOString() } as Asset) : asset)),
-                })),
-            removeAsset: (id) =>
+                }));
+                pushAsset(get, id);
+            },
+            removeAsset: (id) => {
                 set((state) => {
                     const assets = state.assets.filter((asset) => asset.id !== id);
                     get().cleanupImages({ assets });
                     return { assets };
-                }),
+                });
+                scheduleAssetDelete(id);
+            },
             replaceAssets: (assets) => set({ assets }),
+            syncFromServer: async () => {
+                try {
+                    const { fetchServerAssets } = await import("@/services/server-sync");
+                    const serverAssets = await fetchServerAssets();
+                    const state = get();
+                    const live = new Map<string, { id: string; data: unknown; updatedAt: string }>();
+                    for (const item of serverAssets) {
+                        if (!item.deletedAt) live.set(item.id, item);
+                    }
+                    const deletedIds = new Set(serverAssets.filter((item) => item.deletedAt).map((item) => item.id));
+                    const merged = [
+                        ...state.assets.map((asset) => {
+                            const remote = live.get(asset.id);
+                            if (!remote) return deletedIds.has(asset.id) ? null : asset;
+                            const remoteData = remote.data as Partial<Asset> | undefined;
+                            const remoteUpdatedAt = remoteData?.updatedAt || remote.updatedAt;
+                            return remoteUpdatedAt > asset.updatedAt && remoteData ? ({ ...remoteData, id: asset.id } as Asset) : asset;
+                        }).filter((asset): asset is Asset => Boolean(asset)),
+                        ...[...live.values()]
+                            .filter((remote) => !state.assets.some((asset) => asset.id === remote.id))
+                            .map((remote) => ({ ...(remote.data as Partial<Asset>), id: remote.id } as Asset)),
+                    ];
+                    set({ assets: merged });
+                    for (const asset of merged) {
+                        if (!serverAssets.some((item) => item.id === asset.id)) pushAsset(get, asset.id);
+                    }
+                } catch {
+                    // Server unreachable: keep local assets as-is.
+                }
+            },
             cleanupImages: (extra) => {
                 window.setTimeout(async () => {
                     const { useCanvasStore } = await import("@/stores/canvas/use-canvas-store");

@@ -13,6 +13,7 @@ import { ClientRootInit } from "@/components/layout/client-root-init";
 import type { AppLocale } from "@/i18n";
 import { getAntThemeConfig } from "@/lib/app-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
+import { useUserStore } from "@/stores/use-user-store";
 
 const queryClient = new QueryClient({
     defaultOptions: {
@@ -41,6 +42,18 @@ export function AppProviders({ children }: { children: ReactNode }) {
         document.querySelector('meta[name="description"]')?.setAttribute("content", t("meta.description"));
         dayjs.locale(locale === "zh-CN" ? "zh-cn" : "en");
     }, [locale, t]);
+
+    useEffect(() => {
+        const onUnauthorized = () => {
+            const { clearSession } = useUserStore.getState();
+            clearSession();
+            if (!window.location.pathname.startsWith("/login")) {
+                window.location.assign(`/login?from=${encodeURIComponent(window.location.pathname)}`);
+            }
+        };
+        window.addEventListener("canvas:unauthorized", onUnauthorized);
+        return () => window.removeEventListener("canvas:unauthorized", onUnauthorized);
+    }, []);
 
     return (
         <ConfigProvider locale={locale === "zh-CN" ? zhCN : enUS} theme={getAntThemeConfig(dark)}>

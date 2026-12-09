@@ -1,0 +1,64 @@
+---
+title: Production Deployment
+description: HTTPS, backups and operations notes for self-hosting
+---
+
+# Production Deployment
+
+## HTTPS with Caddy
+
+The repository ships an optional Caddy reverse proxy that issues and renews
+Let's Encrypt certificates automatically:
+
+```bash
+DOMAIN=canvas.example.com ACME_EMAIL=you@example.com \
+docker compose -f docker-compose.yml -f docker-compose.https.yml --profile https up -d
+```
+
+Requirements:
+
+- Ports 80 and 443 must be reachable from the internet.
+- `DOMAIN` must point at the host running the stack.
+- `ACME_EMAIL` is optional but recommended for expiry notices.
+
+Caddy proxies everything (frontend and `/api`) to the app container, so the
+session cookie stays first-party. After switching to HTTPS, access the site via
+`https://your-domain` and re-login once; the old HTTP cookie will not be sent
+by the browser.
+
+## Built-in backups
+
+The storage server backs up its SQLite database automatically:
+
+- One backup at startup, then one every 24 hours.
+- Backups are written to `data/backups/app-<timestamp>.db` (a consistent
+  `VACUUM INTO` snapshot, safe while the server is running).
+- The last 7 backups are kept; adjust with the `BACKUP_KEEP` environment
+  variable.
+
+Admins can view the backup list and trigger an immediate backup from the admin
+console (Storage usage tab). To restore, stop the server and replace
+`data/app.db` with a backup copy — the `data/files/` directory is content-
+addressed and shared between backups, so keep it alongside the database.
+
+## Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `INVITE_CODE` | empty | Initial invite code; the admin console value overrides it |
+| `SESSION_TTL_DAYS` | `30` | Session cookie lifetime |
+| `MAX_UPLOAD_MB` | `100` | Single-file upload limit |
+| `BACKUP_KEEP` | `7` | Number of backup files to retain |
+| `DATA_DIR` | `./data` | SQLite database, files, and backups location |
+| `PORT` | `8787` | Storage server listen port |
+
+## Security checklist
+
+- Serve over HTTPS (see above); the session cookie is `SameSite=Lax` and
+  `HttpOnly` but should still only travel over TLS in production.
+- Change the initial admin password after the first login.
+- Keep `INVITE_CODE` empty unless you intend to accept signups; registration
+  can be toggled from the admin console at any time.
+- Back up the `data/` directory (database plus files) regularly; the built-in
+  database backup does not copy the binary file blobs, so snapshot the whole
+  volume when possible.

@@ -7,3 +7,20 @@ services:
     ports:
       - "3000:3000"
     restart: unless-stopped
+    depends_on:
+      - server
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: infinite-canvas-server
+    restart: unless-stopped
+    volumes:
+      - server-data:/app/data
+    environment:
+      INVITE_CODE: ""
+      SESSION_TTL_DAYS: "30"
+
+volumes:
+  server-data:

@@ -1,11 +1,37 @@
 services:
   app:
-    image: ghcr.io/basketikun/infinite-canvas:latest
+    image: infinite-canvas:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: infinite-canvas
     ports:
       - "3000:3000"
     restart: unless-stopped
+    depends_on:
+      - server
     # 统计分析（可选，默认关闭）。每家一个独立变量，填了谁就启用谁，可同时启用多家：
     # environment:
     #   ANALYTICS_GA4_ID: G-XXXXXXXXXX                    # Google Analytics 4 衡量 ID
     #   ANALYTICS_BAIDU_ID: xxxxxxxxxxxxxxxxxxxxxxxxxxxx   # 百度统计站点 ID
+
+  # 存储服务：账号、模型配置等永久保存在 SQLite，数据落在 server-data 卷。
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: infinite-canvas-server
+    restart: unless-stopped
+    volumes:
+      - server-data:/app/data
+    environment:
+      # 首次启动后在登录页初始化管理员账号。
+      # 设置邀请码后开放注册，未设置或留空则仅管理员可登录（可在管理后台随时调整）。
+      INVITE_CODE: ""
+      # 会话有效期（天）
+      SESSION_TTL_DAYS: "30"
+      # 备份保留份数（启动时 + 每 24 小时各备份一次）
+      BACKUP_KEEP: "7"
+
+volumes:
+  server-data:
