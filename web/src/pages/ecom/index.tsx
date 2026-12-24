@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-    Alert,
     App,
     Button,
     Checkbox,
@@ -10,29 +9,41 @@ import {
     Input,
     InputNumber,
     Modal,
+    Popconfirm,
+    Popover,
     Progress,
     Segmented,
     Select,
     Spin,
-    Steps,
     Switch,
     Tag,
     Tooltip,
 } from "antd";
 import {
+    AlertCircle,
     ArrowLeft,
     BookOpen,
+    Check,
+    ChevronDown,
+    ChevronUp,
+    Clock,
     Download,
     ImagePlus,
-    LayoutGrid,
     Maximize2,
+    PanelLeftClose,
+    PanelLeftOpen,
+    Pencil,
     Play,
     Plus,
     RefreshCw,
+    RotateCcw,
+    Settings2,
+    SlidersHorizontal,
     Sparkles,
     Square,
     Trash2,
     Upload,
+    Wand2,
     X,
 } from "lucide-react";
 import { nanoid } from "nanoid";
@@ -55,19 +66,45 @@ import {
 } from "@/lib/ecom/catalog";
 import { generateShotImage, planEcomSuite, type EcomInputImage, type PlannedShot } from "@/lib/ecom/planner";
 import type { SuiteDetail } from "@/services/api/ecom";
-import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import {
+    modelOptionLabel,
+    modelOptionName,
+    selectableModelsByCapability,
+    useConfigStore,
+    useEffectiveConfig,
+} from "@/stores/use-config-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { placeSingleShotOnCanvas, placeSuiteOnCanvas } from "@/pages/ecom/canvas-bridge";
+import { ShotEditModal } from "@/pages/ecom/components/shot-edit-modal";
 import { SuitePickerModal } from "@/pages/ecom/components/suite-picker-modal";
-
-type Stage = "input" | "analyzing" | "reviewing" | "generating" | "done";
+import {
+    clearActiveDraft,
+    hydrateWorkspacePayload,
+    loadActiveDraft,
+    loadHistorySnapshots,
+    removeHistorySnapshot,
+    saveActiveDraft,
+    saveHistorySnapshot,
+    type EcomHistoryItem,
+    type EcomStage,
+    type EcomWorkspaceState,
+} from "@/pages/ecom/storage";
+import { formatRelativeTime, formatShotError } from "@/pages/ecom/utils";
 
 const MAX_PRODUCT_IMAGES = 30;
 const MAX_STYLE_REFS = 10;
 const DEFAULT_CONCURRENCY = 2;
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp";
 
-const STAGE_INDEX: Record<Stage, number> = {
+const WORKFLOW_STEPS: Array<{ key: EcomStage; label: string }> = [
+    { key: "input", label: "输入" },
+    { key: "analyzing", label: "分析" },
+    { key: "reviewing", label: "确认规划" },
+    { key: "generating", label: "生成" },
+    { key: "done", label: "完成" },
+];
+
+const STAGE_INDEX: Record<EcomStage, number> = {
     input: 0,
     analyzing: 1,
     reviewing: 2,
@@ -75,15 +112,23 @@ const STAGE_INDEX: Record<Stage, number> = {
     done: 4,
 };
 
+const QUICK_REQUIREMENT_PRESETS = [
+    { label: "极简浅底高转化", text: "干净柔和的商业棚拍浅底，突出商品主体结构、材质细节与核心卖点，版式克制高级。" },
+    { label: "轻奢大理石质感", text: "高端轻奢商业视觉，大理石台面与暖侧逆光，统一黑金或米金配色与精致无衬线标题。" },
+    { label: "温暖生活场景", text: "自然日光家居/办公真实使用场景，原木与浅米色调，强调真实使用体验与人体工学细节。" },
+    { label: "参数对比卖点", text: "重点呈现核心参数、材质工艺对比、细节微距放大与使用前后效果对比，信息清晰易读。" },
+] as const;
+
 export default function EcomSuitePage() {
     const { message } = App.useApp();
     const navigate = useNavigate();
     const aiConfig = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
+    const updateConfig = useConfigStore((state) => state.updateConfig);
     const projects = useCanvasStore((state) => state.projects);
 
-    const [stage, setStage] = useState<Stage>("input");
+    const [stage, setStage] = useState<EcomStage>("input");
     const [productImages, setProductImages] = useState<EcomInputImage[]>([]);
     const [styleRefs, setStyleRefs] = useState<EcomInputImage[]>([]);
     const [suiteKind, setSuiteKind] = useState<SuiteKind>("main");
@@ -107,23 +152,165 @@ export default function EcomSuitePage() {
     const [shots, setShots] = useState<PlannedShot[]>([]);
     const [selectedShotIds, setSelectedShotIds] = useState<string[]>([]);
 
+    const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [advancedOpen, setAdvancedOpen] = useState(false);
+    const [styleLockExpanded, setStyleLockExpanded] = useState(false);
+    const [editingShotId, setEditingShotId] = useState<string | null>(null);
+
     const [placingShotId, setPlacingShotId] = useState<string | null>(null);
     const [canvasModalOpen, setCanvasModalOpen] = useState(false);
     const [canvasTarget, setCanvasTarget] = useState<string>("new");
     const [placingSuite, setPlacingSuite] = useState(false);
     const [dragTarget, setDragTarget] = useState<"product" | "style" | null>(null);
 
+    const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+    const [historyItems, setHistoryItems] = useState<EcomHistoryItem[]>([]);
+    const [historyCoverUrls, setHistoryCoverUrls] = useState<Record<string, string>>({});
+
     const productInputRef = useRef<HTMLInputElement>(null);
     const styleRefInputRef = useRef<HTMLInputElement>(null);
     const controllerRef = useRef<AbortController | null>(null);
+    const hydratedRef = useRef(false);
+    const latestStateRef = useRef<EcomWorkspaceState | null>(null);
 
     const busy = stage === "analyzing" || stage === "generating";
 
+    const currentWorkspaceState: EcomWorkspaceState = useMemo(
+        () => ({
+            stage,
+            productImages,
+            styleRefs,
+            suiteKind,
+            planMode,
+            platform,
+            requirement,
+            copyLanguage,
+            size,
+            count,
+            concurrency,
+            expertMode,
+            pixelProtected,
+            selectedTemplateIds,
+            selectedSuite,
+            selectedSuiteShotIds,
+            productSummary,
+            campaignStyleLock,
+            shots,
+            selectedShotIds,
+        }),
+        [
+            stage,
+            productImages,
+            styleRefs,
+            suiteKind,
+            planMode,
+            platform,
+            requirement,
+            copyLanguage,
+            size,
+            count,
+            concurrency,
+            expertMode,
+            pixelProtected,
+            selectedTemplateIds,
+            selectedSuite,
+            selectedSuiteShotIds,
+            productSummary,
+            campaignStyleLock,
+            shots,
+            selectedShotIds,
+        ],
+    );
+
+    latestStateRef.current = currentWorkspaceState;
+
+    const revokeWorkspaceUrls = (ws: Pick<EcomWorkspaceState, "productImages" | "styleRefs" | "shots"> | null) => {
+        if (!ws) return;
+        ws.productImages.forEach((img) => URL.revokeObjectURL(img.url));
+        ws.styleRefs.forEach((img) => URL.revokeObjectURL(img.url));
+        ws.shots.forEach((shot) => {
+            if (shot.url) URL.revokeObjectURL(shot.url);
+        });
+    };
+
+    const applyWorkspaceState = (next: EcomWorkspaceState) => {
+        revokeWorkspaceUrls(latestStateRef.current);
+        setStage(next.stage);
+        setProductImages(next.productImages);
+        setStyleRefs(next.styleRefs);
+        setSuiteKind(next.suiteKind);
+        setPlanMode(next.planMode);
+        setPlatform(next.platform);
+        setRequirement(next.requirement);
+        setCopyLanguage(next.copyLanguage);
+        setSize(next.size);
+        setCount(next.count);
+        setConcurrency(next.concurrency);
+        setExpertMode(next.expertMode);
+        setPixelProtected(next.pixelProtected);
+        setSelectedTemplateIds(next.selectedTemplateIds);
+        setSelectedSuite(next.selectedSuite);
+        setSelectedSuiteShotIds(next.selectedSuiteShotIds);
+        setProductSummary(next.productSummary);
+        setCampaignStyleLock(next.campaignStyleLock);
+        setShots(next.shots);
+        setSelectedShotIds(next.selectedShotIds);
+    };
+
+    // 启动时从 IndexedDB 恢复上次未完成/已完成的工作台草稿与最近任务历史
     useEffect(() => {
+        let cancelled = false;
+        Promise.all([loadActiveDraft(), loadHistorySnapshots()])
+            .then(([draft, history]) => {
+                if (cancelled) {
+                    if (draft) revokeWorkspaceUrls(draft.state);
+                    return;
+                }
+                if (draft) {
+                    applyWorkspaceState(draft.state);
+                    setDraftSavedAt(draft.updatedAt);
+                }
+                setHistoryItems(history);
+                hydratedRef.current = true;
+            })
+            .catch(() => {
+                if (!cancelled) hydratedRef.current = true;
+            });
+
         return () => {
+            cancelled = true;
             controllerRef.current?.abort();
+            revokeWorkspaceUrls(latestStateRef.current);
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // 为历史任务生成封面 ObjectURL 并及时回收
+    useEffect(() => {
+        const nextUrls: Record<string, string> = {};
+        historyItems.forEach((item) => {
+            if (item.coverBlob) {
+                nextUrls[item.id] = URL.createObjectURL(item.coverBlob);
+            }
+        });
+        setHistoryCoverUrls(nextUrls);
+        return () => {
+            Object.values(nextUrls).forEach((url) => URL.revokeObjectURL(url));
+        };
+    }, [historyItems]);
+
+    // 自动持久化工作台草稿到 IndexedDB（刷新或跳进无限画布再返回不丢数据）
+    useEffect(() => {
+        if (!hydratedRef.current) return;
+        const timer = window.setTimeout(() => {
+            void saveActiveDraft(currentWorkspaceState)
+                .then(() => setDraftSavedAt(Date.now()))
+                .catch(() => {
+                    // 忽略本地存储写入异常，避免打断主流程
+                });
+        }, 450);
+        return () => window.clearTimeout(timer);
+    }, [currentWorkspaceState]);
 
     const totals = useMemo(() => {
         const done = shots.filter((s) => s.status === "success").length;
@@ -131,6 +318,23 @@ export default function EcomSuitePage() {
         const running = shots.filter((s) => s.status === "running").length;
         return { done, failed, running, total: shots.length };
     }, [shots]);
+
+    const activeTextModel = aiConfig.textModel || aiConfig.model;
+    const activeImageModel = aiConfig.imageModel || aiConfig.model;
+    const textModelReady = isAiConfigReady(aiConfig, activeTextModel);
+    const imageModelReady = isAiConfigReady(aiConfig, activeImageModel);
+
+    const textModelOptions = useMemo(() => {
+        const list = selectableModelsByCapability(aiConfig, "text");
+        return list.map((value) => ({ value, label: modelOptionLabel(aiConfig, value) }));
+    }, [aiConfig]);
+
+    const imageModelOptions = useMemo(() => {
+        const list = selectableModelsByCapability(aiConfig, "image");
+        return list.map((value) => ({ value, label: modelOptionLabel(aiConfig, value) }));
+    }, [aiConfig]);
+
+    const editingShot = useMemo(() => shots.find((item) => item.id === editingShotId) || null, [shots, editingShotId]);
 
     const addFiles = (files: FileList | File[] | null, target: "product" | "style") => {
         const valid = Array.from(files || []).filter((file) => file.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name));
@@ -188,8 +392,18 @@ export default function EcomSuitePage() {
         );
     };
 
+    const clearImages = (target: "product" | "style") => {
+        if (target === "product") {
+            productImages.forEach((img) => URL.revokeObjectURL(img.url));
+            setProductImages([]);
+        } else {
+            styleRefs.forEach((img) => URL.revokeObjectURL(img.url));
+            setStyleRefs([]);
+        }
+    };
+
     const ensureModelsReady = (kind: "text" | "image") => {
-        const targetModel = kind === "text" ? aiConfig.textModel || aiConfig.model : aiConfig.imageModel || aiConfig.model;
+        const targetModel = kind === "text" ? activeTextModel : activeImageModel;
         if (isAiConfigReady(aiConfig, targetModel)) return true;
         message.warning(kind === "text" ? "请先在配置中设置可用的文本/多模态模型" : "请先在配置中设置可用的生图模型");
         openConfigDialog(false, "channels");
@@ -243,6 +457,7 @@ export default function EcomSuitePage() {
             setCampaignStyleLock(plan.campaignStyleLock);
             setShots(plan.shots);
             setSelectedShotIds(plan.shots.map((s) => s.id));
+            setStyleLockExpanded(false);
             setStage("reviewing");
             message.success(`已完成商品分析并规划 ${plan.shots.length} 张分镜，确认后即可批量生图`);
         } catch (error) {
@@ -302,9 +517,7 @@ export default function EcomSuitePage() {
         const targetIds = new Set(targetShots.map((s) => s.id));
 
         setShots((prev) =>
-            prev.map((shot) =>
-                targetIds.has(shot.id) ? { ...shot, status: "pending", error: undefined } : shot,
-            ),
+            prev.map((shot) => (targetIds.has(shot.id) ? { ...shot, status: "pending", error: undefined } : shot)),
         );
         setStage("generating");
 
@@ -321,7 +534,14 @@ export default function EcomSuitePage() {
                         controller.signal,
                     );
                     if (shot.url) URL.revokeObjectURL(shot.url);
-                    updateShot(shot.id, { status: "success", blob: result.blob, url: result.url, width: result.width, height: result.height, error: undefined });
+                    updateShot(shot.id, {
+                        status: "success",
+                        blob: result.blob,
+                        url: result.url,
+                        width: result.width,
+                        height: result.height,
+                        error: undefined,
+                    });
                 } catch (error) {
                     const errText = controller.signal.aborted ? "已取消" : error instanceof Error ? error.message : "生成失败";
                     updateShot(shot.id, { status: "failed", error: errText });
@@ -331,11 +551,29 @@ export default function EcomSuitePage() {
         );
 
         setStage("done");
+        window.setTimeout(() => {
+            if (!latestStateRef.current) return;
+            void saveHistorySnapshot({ ...latestStateRef.current, stage: "done" })
+                .then(() => loadHistorySnapshots())
+                .then((items) => setHistoryItems(items))
+                .catch(() => {});
+        }, 120);
     };
 
     const regenerateOne = async (shot: PlannedShot) => {
         if (busy) return;
         await executeShots([shot]);
+    };
+
+    const handleSaveEditedShot = (shotId: string, patch: Partial<PlannedShot>, regenerate: boolean) => {
+        const existing = shots.find((item) => item.id === shotId);
+        if (!existing) return;
+        updateShot(shotId, patch);
+        if (regenerate && !busy) {
+            void executeShots([{ ...existing, ...patch }]);
+        } else {
+            message.success("已更新该分镜文案与提示词");
+        }
     };
 
     const retryFailed = async () => {
@@ -366,16 +604,18 @@ export default function EcomSuitePage() {
         if (!shot.blob || placingShotId) return;
         setPlacingShotId(shot.id);
         try {
+            // 跳转前立即保存一次草稿，确保切回 /ecom 时整套图完好无损
+            await saveActiveDraft(currentWorkspaceState).catch(() => {});
             const projectId = await placeSingleShotOnCanvas({
                 shot,
                 productImages,
                 styleRefCount: styleRefs.length,
                 campaignStyleLock,
-                model: aiConfig.imageModel || aiConfig.model,
+                model: activeImageModel,
                 targetProjectId: "new",
                 projectTitle: suiteKind === "main" ? "商品主图精修" : "商品详情精修",
             });
-            message.success("已送入无限画布，可直接继续编辑");
+            message.success("已送入无限画布，随时可返回继续挑图");
             navigate(`/canvas/${projectId}`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "进入画布失败");
@@ -387,13 +627,14 @@ export default function EcomSuitePage() {
     const placeAllOnCanvas = async () => {
         setPlacingSuite(true);
         try {
+            await saveActiveDraft(currentWorkspaceState).catch(() => {});
             const targetShots = shots.filter((s) => s.status === "success" && s.blob && (!selectedShotIds.length || selectedShotIds.includes(s.id)));
             const projectId = await placeSuiteOnCanvas({
                 shots: targetShots,
                 productImages,
                 styleRefCount: styleRefs.length,
                 campaignStyleLock,
-                model: aiConfig.imageModel || aiConfig.model,
+                model: activeImageModel,
                 targetProjectId: canvasTarget,
                 projectTitle: suiteKind === "main" ? "电商主图组" : "电商详情图组",
             });
@@ -407,7 +648,7 @@ export default function EcomSuitePage() {
         }
     };
 
-    const clearResults = () => {
+    const clearResultsOnly = () => {
         shots.forEach((s) => s.url && URL.revokeObjectURL(s.url));
         setShots([]);
         setSelectedShotIds([]);
@@ -416,341 +657,729 @@ export default function EcomSuitePage() {
         setStage("input");
     };
 
+    const resetEntireWorkspace = async () => {
+        controllerRef.current?.abort();
+        revokeWorkspaceUrls(latestStateRef.current);
+        setProductImages([]);
+        setStyleRefs([]);
+        setRequirement("");
+        setShots([]);
+        setSelectedShotIds([]);
+        setProductSummary("");
+        setCampaignStyleLock("");
+        setStage("input");
+        setDraftSavedAt(null);
+        await clearActiveDraft().catch(() => {});
+        message.success("已开启新的空白套图任务");
+    };
+
+    const restoreHistoryItem = (item: EcomHistoryItem) => {
+        if (busy) return;
+        const hydrated = hydrateWorkspacePayload(item.payload);
+        applyWorkspaceState(hydrated);
+        message.success(`已恢复套图任务：${item.title}`);
+    };
+
+    const deleteHistoryItem = async (id: string) => {
+        const next = await removeHistorySnapshot(id);
+        setHistoryItems(next);
+    };
+
     const successShots = shots.filter((s) => s.status === "success" && s.blob);
     const allSuccessSelected = successShots.length > 0 && successShots.every((s) => selectedShotIds.includes(s.id));
 
+    const advancedSummaryParts = [
+        `${concurrency}路并发`,
+        pixelProtected ? "像素保真开" : "保真关",
+        ...(styleRefs.length ? [`风格图 ${styleRefs.length} 张`] : []),
+        ...(expertMode ? ["专家模式"] : []),
+    ];
+
+    const canJumpToStep = (stepKey: EcomStage) => {
+        if (busy) return false;
+        if (stepKey === "input") return true;
+        if (stepKey === "reviewing") return shots.length > 0;
+        if (stepKey === "done") return shots.some((s) => s.status === "success" || s.status === "failed");
+        return false;
+    };
+
+    const jumpToStep = (stepKey: EcomStage) => {
+        if (!canJumpToStep(stepKey)) return;
+        if (stepKey === "input") {
+            setSidebarOpen(true);
+            setStage("input");
+        } else if (stepKey === "reviewing") {
+            setStage("reviewing");
+        } else if (stepKey === "done") {
+            setStage("done");
+        }
+    };
+
     return (
-        <div className="flex h-full min-h-0 flex-col overflow-hidden">
-            {/* 顶部 5 步工作流进度条 */}
-            <div className="shrink-0 border-b border-border bg-card/60 px-4 py-2.5">
-                <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
-                    <div className="hidden items-center gap-2 text-sm font-semibold sm:flex">
-                        <Sparkles className="size-4 text-primary" />
-                        <span>一键生成主图 &amp; 详情图组</span>
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-muted/20">
+            {/* 紧凑顶部工作流条：左侧折叠控制 + 中间轻量化步骤胶囊 + 右侧草稿状态 */}
+            <div className="shrink-0 border-b border-border/80 bg-card/80 px-3 py-2 backdrop-blur-sm">
+                <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                        <Tooltip title={sidebarOpen ? "收起左侧配置栏，获得更宽看图视野" : "展开左侧配置栏"}>
+                            <Button
+                                size="small"
+                                type="text"
+                                icon={sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+                                onClick={() => setSidebarOpen((prev) => !prev)}
+                                className="hidden lg:inline-flex"
+                            >
+                                <span className="text-xs">{sidebarOpen ? "收起配置" : "展开配置"}</span>
+                            </Button>
+                        </Tooltip>
+                        <div className="hidden h-4 w-px bg-border lg:block" />
+                        <div className="flex items-center gap-1.5 text-sm font-semibold">
+                            <Sparkles className="size-4 text-primary" />
+                            <span className="hidden sm:inline">商品套图工作台</span>
+                        </div>
                     </div>
-                    <div className="min-w-0 flex-1">
-                        <Steps
-                            size="small"
-                            current={STAGE_INDEX[stage]}
-                            items={[
-                                { title: "输入" },
-                                { title: "分析中" },
-                                { title: "确认规划" },
-                                { title: "生成中" },
-                                { title: "完成" },
-                            ]}
-                        />
+
+                    {/* 轻量可交互 5 步胶囊进度 */}
+                    <div className="hide-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto">
+                        {WORKFLOW_STEPS.map((step, idx) => {
+                            const activeIdx = STAGE_INDEX[stage];
+                            const isCurrent = idx === activeIdx;
+                            const isDone = idx < activeIdx;
+                            const clickable = canJumpToStep(step.key) && !isCurrent;
+                            return (
+                                <div key={step.key} className="flex shrink-0 items-center gap-1">
+                                    <button
+                                        type="button"
+                                        disabled={!clickable}
+                                        onClick={() => jumpToStep(step.key)}
+                                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition ${
+                                            isCurrent
+                                                ? "bg-primary font-medium text-primary-foreground shadow-xs"
+                                                : isDone
+                                                  ? "bg-primary/10 text-foreground hover:bg-primary/20"
+                                                  : "text-muted-foreground"
+                                        } ${clickable ? "cursor-pointer" : "cursor-default"}`}
+                                    >
+                                        <span
+                                            className={`flex size-4 items-center justify-center rounded-full text-[10px] font-semibold ${
+                                                isCurrent
+                                                    ? "bg-primary-foreground/20 text-primary-foreground"
+                                                    : isDone
+                                                      ? "bg-primary/20 text-primary"
+                                                      : "border border-border text-muted-foreground"
+                                            }`}
+                                        >
+                                            {isDone ? <Check className="size-2.5" /> : idx + 1}
+                                        </span>
+                                        <span>{step.label}</span>
+                                    </button>
+                                    {idx < WORKFLOW_STEPS.length - 1 ? <span className="text-border">›</span> : null}
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    {/* 右侧自动保存状态与新建任务 */}
+                    <div className="flex shrink-0 items-center gap-2">
+                        {draftSavedAt ? (
+                            <span className="hidden items-center gap-1 text-[11px] text-muted-foreground xl:inline-flex">
+                                <Clock className="size-3" />
+                                已本地缓存
+                            </span>
+                        ) : null}
+                        {productImages.length > 0 || shots.length > 0 ? (
+                            <Popconfirm
+                                title="开启新的空白套图任务？"
+                                description="已生成的套图仍可在最近任务记录中找回。"
+                                okText="新建"
+                                cancelText="取消"
+                                disabled={busy}
+                                onConfirm={() => void resetEntireWorkspace()}
+                            >
+                                <Button size="small" type="text" disabled={busy} icon={<RotateCcw className="size-3.5" />}>
+                                    <span className="hidden sm:inline">新建任务</span>
+                                </Button>
+                            </Popconfirm>
+                        ) : null}
                     </div>
                 </div>
             </div>
 
-            <main className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 lg:grid-cols-[380px_minmax(0,1fr)] lg:overflow-hidden">
+            {/* 主工作区：左侧可折叠配置面板 + 右侧自适应预览/规划/结果画廊 */}
+            <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 lg:flex-row lg:overflow-hidden">
                 {/* 左侧商品输入与策划配置面板 */}
-                <section className="thin-scrollbar flex flex-col gap-4 rounded-lg border border-border bg-card p-4 shadow-sm lg:min-h-0 lg:overflow-y-auto">
-                    {/* 商品实拍图 */}
-                    <div
-                        {...dropProps("product")}
-                        className={`rounded-lg border p-2.5 transition ${
-                            dragTarget === "product" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-transparent p-0"
-                        }`}
-                    >
-                        <div className="mb-2 flex items-center justify-between">
-                            <div>
-                                <div className="text-sm font-medium">产品图</div>
-                                <div className="text-xs text-muted-foreground">
-                                    {dragTarget === "product" ? "松开鼠标即可上传产品图" : "点击或拖拽图片到此处上传（支持多选）"}
-                                </div>
-                            </div>
-                            <span className="text-xs text-muted-foreground">
-                                {productImages.length}/{MAX_PRODUCT_IMAGES}
-                            </span>
-                        </div>
-                        <input
-                            ref={productInputRef}
-                            type="file"
-                            accept={IMAGE_ACCEPT}
-                            multiple
-                            className="hidden"
-                            onChange={(e) => {
-                                addFiles(e.target.files, "product");
-                                e.target.value = "";
-                            }}
-                        />
-                        <div className="thin-scrollbar grid max-h-64 grid-cols-4 gap-2 overflow-y-auto">
-                            {productImages.map((img) => (
-                                <div key={img.id} className="group relative aspect-square overflow-hidden rounded-md border border-border bg-muted/30">
-                                    <img src={img.url} alt={img.file.name} className="size-full object-contain" />
-                                    <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[10px] text-white">{img.handle}</span>
-                                    {!busy ? (
+                {sidebarOpen ? (
+                    <section className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm lg:min-h-0 lg:w-[368px]">
+                        {/* 可滚动表单内容区 */}
+                        <div className="thin-scrollbar flex flex-1 flex-col gap-3.5 overflow-y-auto px-4 py-3.5">
+                            {/* 1. 商品实拍图 */}
+                            <div
+                                {...dropProps("product")}
+                                className={`rounded-lg border p-3 transition ${
+                                    dragTarget === "product"
+                                        ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                                        : "border-border/70 bg-muted/20"
+                                }`}
+                            >
+                                <div className="mb-2 flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-semibold">产品实拍图</span>
+                                        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                                            {productImages.length}/{MAX_PRODUCT_IMAGES}
+                                        </span>
+                                    </div>
+                                    {productImages.length > 0 && !busy ? (
                                         <button
                                             type="button"
-                                            onClick={() => removeImage(img.id, "product")}
-                                            className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white opacity-0 transition group-hover:opacity-100"
+                                            onClick={() => clearImages("product")}
+                                            className="text-[11px] text-muted-foreground transition hover:text-destructive"
                                         >
-                                            <X className="size-3" />
+                                            清空
                                         </button>
                                     ) : null}
                                 </div>
-                            ))}
-                            {productImages.length < MAX_PRODUCT_IMAGES ? (
-                                <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => productInputRef.current?.click()}
-                                    className="flex aspect-square flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border text-xs text-muted-foreground transition hover:border-primary hover:text-foreground disabled:opacity-50"
-                                >
-                                    <Upload className="size-4" />
-                                    <span>点击或拖拽</span>
-                                </button>
-                            ) : null}
-                        </div>
-                    </div>
 
-                    {/* 主图 / 详情图 切换 */}
-                    <Segmented
-                        block
-                        disabled={busy}
-                        value={suiteKind}
-                        onChange={(val) => {
-                            const next = val as SuiteKind;
-                            setSuiteKind(next);
-                            if (next === "detail" && size === "1:1") setSize("3:4");
-                            if (next === "main" && size === "3:4") setSize("1:1");
-                        }}
-                        options={[
-                            { label: "主图组", value: "main" },
-                            { label: "详情图组", value: "detail" },
-                        ]}
-                    />
+                                <input
+                                    ref={productInputRef}
+                                    type="file"
+                                    accept={IMAGE_ACCEPT}
+                                    multiple
+                                    className="hidden"
+                                    onChange={(e) => {
+                                        addFiles(e.target.files, "product");
+                                        e.target.value = "";
+                                    }}
+                                />
 
-                    {/* 规划模式：AI 智能 / 25 模板 / 1173 套图库 */}
-                    <div className="flex flex-col gap-2">
-                        <div className="text-xs font-medium text-muted-foreground">规划方式</div>
-                        <Segmented
-                            block
-                            size="small"
-                            disabled={busy}
-                            value={planMode}
-                            onChange={(val) => setPlanMode(val as PlanMode)}
-                            options={[
-                                { label: "AI 智能规划", value: "ai" },
-                                { label: `模板 (${ECOM_TEMPLATES.length})`, value: "templates" },
-                                { label: "套图库 (1173)", value: "suite" },
-                            ]}
-                        />
-
-                        {planMode === "templates" ? (
-                            <Select
-                                mode="multiple"
-                                allowClear
-                                disabled={busy}
-                                placeholder="选择要生成的电商模板（每选 1 个生成 1 张）"
-                                value={selectedTemplateIds}
-                                onChange={(vals) => setSelectedTemplateIds(vals.slice(0, 12))}
-                                maxTagCount="responsive"
-                                options={ECOM_TEMPLATES.map((tpl) => ({ value: tpl.id, label: `${tpl.name} (${tpl.defaultSize})` }))}
-                            />
-                        ) : null}
-
-                        {planMode === "suite" ? (
-                            <div className="rounded-md border border-border p-2.5">
-                                {selectedSuite ? (
-                                    <div className="flex flex-col gap-1.5">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="truncate text-xs font-medium">{selectedSuite.name}</span>
-                                            <Tag className="m-0">{selectedSuiteShotIds.length} 镜</Tag>
+                                {productImages.length === 0 ? (
+                                    <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => productInputRef.current?.click()}
+                                        className="flex w-full items-center justify-center gap-3 rounded-lg border border-dashed border-border bg-card/60 px-4 py-4 text-left transition hover:border-primary hover:bg-card disabled:opacity-50"
+                                    >
+                                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                                            <Upload className="size-4" />
                                         </div>
-                                        <div className="text-xs text-muted-foreground">
-                                            {selectedSuite.category.l1} / {selectedSuite.category.l2}
+                                        <div className="min-w-0">
+                                            <div className="text-xs font-medium text-foreground">
+                                                {dragTarget === "product" ? "松开鼠标即可上传产品图" : "点击或拖拽上传商品图"}
+                                            </div>
+                                            <div className="mt-0.5 text-[11px] text-muted-foreground">支持多角度实拍图（最多 {MAX_PRODUCT_IMAGES} 张）</div>
                                         </div>
-                                        <Button size="small" icon={<BookOpen className="size-3.5" />} disabled={busy} onClick={() => setSuiteModalOpen(true)}>
-                                            更换套图或调整分镜
-                                        </Button>
-                                    </div>
+                                    </button>
                                 ) : (
-                                    <Button block icon={<BookOpen className="size-4" />} disabled={busy} onClick={() => setSuiteModalOpen(true)}>
-                                        浏览 1,173 套内置电商套图
-                                    </Button>
+                                    <div className="thin-scrollbar grid max-h-44 grid-cols-4 gap-2 overflow-y-auto pr-0.5">
+                                        {productImages.map((img) => (
+                                            <div key={img.id} className="group relative aspect-square overflow-hidden rounded-md border border-border bg-card">
+                                                <img src={img.url} alt={img.file.name} className="size-full object-contain" />
+                                                <span className="absolute left-1 top-1 rounded bg-black/65 px-1 text-[10px] font-medium text-white">
+                                                    {img.handle}
+                                                </span>
+                                                {!busy ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeImage(img.id, "product")}
+                                                        className="absolute right-1 top-1 rounded-full bg-black/65 p-0.5 text-white opacity-0 transition group-hover:opacity-100"
+                                                    >
+                                                        <X className="size-3" />
+                                                    </button>
+                                                ) : null}
+                                            </div>
+                                        ))}
+                                        {productImages.length < MAX_PRODUCT_IMAGES ? (
+                                            <button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() => productInputRef.current?.click()}
+                                                className="flex aspect-square flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border bg-card/50 text-[11px] text-muted-foreground transition hover:border-primary hover:text-foreground disabled:opacity-50"
+                                            >
+                                                <Plus className="size-4" />
+                                                <span>添加</span>
+                                            </button>
+                                        ) : null}
+                                    </div>
                                 )}
                             </div>
-                        ) : null}
-                    </div>
 
-                    {/* 目标平台 */}
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">目标平台</label>
-                        <Select
-                            disabled={busy}
-                            value={platform}
-                            onChange={(val) => setPlatform(val as PlatformId)}
-                            options={Object.values(PLATFORM_PLAYBOOKS).map((item) => ({ value: item.id, label: item.name }))}
-                        />
-                    </div>
+                            {/* 2. 套图类型与规划模式 */}
+                            <div className="flex flex-col gap-2.5">
+                                <Segmented
+                                    block
+                                    disabled={busy}
+                                    value={suiteKind}
+                                    onChange={(val) => {
+                                        const next = val as SuiteKind;
+                                        setSuiteKind(next);
+                                        if (next === "detail" && size === "1:1") setSize("3:4");
+                                        if (next === "main" && size === "3:4") setSize("1:1");
+                                    }}
+                                    options={[
+                                        { label: "主图组", value: "main" },
+                                        { label: "详情图组", value: "detail" },
+                                    ]}
+                                />
 
-                    {/* 主图/详情卖点要求 */}
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">{suiteKind === "main" ? "主图要求与卖点" : "详情页叙事与卖点"}</label>
-                        <Input.TextArea
-                            disabled={busy}
-                            rows={3}
-                            value={requirement}
-                            onChange={(e) => setRequirement(e.target.value)}
-                            placeholder="描述商品核心卖点、材质工艺、使用场景或平台风格偏好（留空则由 AI 识图自动提炼）"
-                        />
-                    </div>
+                                <div className="flex flex-col gap-1.5">
+                                    <div className="text-xs font-medium text-muted-foreground">规划方式</div>
+                                    <Segmented
+                                        block
+                                        size="small"
+                                        disabled={busy}
+                                        value={planMode}
+                                        onChange={(val) => setPlanMode(val as PlanMode)}
+                                        options={[
+                                            { label: "AI 智能", value: "ai" },
+                                            { label: `模板 (${ECOM_TEMPLATES.length})`, value: "templates" },
+                                            { label: "套图库 (1173)", value: "suite" },
+                                        ]}
+                                    />
 
-                    {/* 语种 / 比例 / 数量 */}
-                    <div className="grid grid-cols-2 gap-2.5">
-                        <div className="flex flex-col gap-1.5">
-                            <label className="text-xs font-medium text-muted-foreground">目标语言</label>
-                            <Select disabled={busy} value={copyLanguage} onChange={setCopyLanguage} options={[...LANGUAGE_OPTIONS]} />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                            <label className="text-xs font-medium text-muted-foreground">尺寸比例</label>
-                            <Select disabled={busy} value={size} onChange={setSize} options={[...RATIO_OPTIONS]} />
-                        </div>
-                    </div>
+                                    {planMode === "templates" ? (
+                                        <Select
+                                            mode="multiple"
+                                            allowClear
+                                            disabled={busy}
+                                            placeholder="选择电商模板（每选 1 个生成 1 张）"
+                                            value={selectedTemplateIds}
+                                            onChange={(vals) => setSelectedTemplateIds(vals.slice(0, 12))}
+                                            maxTagCount="responsive"
+                                            options={ECOM_TEMPLATES.map((tpl) => ({ value: tpl.id, label: `${tpl.name} (${tpl.defaultSize})` }))}
+                                        />
+                                    ) : null}
 
-                    {planMode === "ai" ? (
-                        <div className="flex items-center justify-between">
-                            <span className="text-xs font-medium text-muted-foreground">生成数量（1 ~ 12 张）</span>
-                            <InputNumber disabled={busy} min={1} max={12} value={count} onChange={(val) => setCount(Math.min(12, Math.max(1, Number(val) || 6)))} />
-                        </div>
-                    ) : null}
-
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-muted-foreground">同时生图并发数</span>
-                        <Segmented
-                            size="small"
-                            disabled={busy}
-                            value={concurrency}
-                            onChange={(val) => setConcurrency(Number(val) || DEFAULT_CONCURRENCY)}
-                            options={[
-                                { label: "1 路稳妥", value: 1 },
-                                { label: "2 路推荐", value: 2 },
-                                { label: "3 路极速", value: 3 },
-                            ]}
-                        />
-                    </div>
-
-                    {/* 可选风格参考图 */}
-                    <div
-                        {...dropProps("style")}
-                        className={`rounded-lg border p-2 transition ${
-                            dragTarget === "style" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed border-border/70"
-                        }`}
-                    >
-                        <div className="mb-1.5 flex items-center justify-between">
-                            <span className="text-xs font-medium text-muted-foreground">
-                                {dragTarget === "style" ? "松开上传风格参考图" : "风格参考图（可选，点击或拖拽上传）"}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                                {styleRefs.length}/{MAX_STYLE_REFS}
-                            </span>
-                        </div>
-                        <input
-                            ref={styleRefInputRef}
-                            type="file"
-                            accept={IMAGE_ACCEPT}
-                            multiple
-                            className="hidden"
-                            onChange={(e) => {
-                                addFiles(e.target.files, "style");
-                                e.target.value = "";
-                            }}
-                        />
-                        <div className="thin-scrollbar flex max-h-36 flex-wrap items-center gap-2 overflow-y-auto">
-                            {styleRefs.map((img) => (
-                                <div key={img.id} className="group relative size-14 shrink-0 overflow-hidden rounded-md border border-border">
-                                    <img src={img.url} alt={img.file.name} className="size-full object-cover" />
-                                    <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[9px] text-white">{img.handle}</span>
-                                    {!busy ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => removeImage(img.id, "style")}
-                                            className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-0.5 text-white opacity-0 transition group-hover:opacity-100"
-                                        >
-                                            <X className="size-3" />
-                                        </button>
+                                    {planMode === "suite" ? (
+                                        <div className="rounded-lg border border-border/80 bg-muted/20 p-2.5">
+                                            {selectedSuite ? (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span className="truncate text-xs font-medium">{selectedSuite.name}</span>
+                                                        <Tag className="m-0 shrink-0">{selectedSuiteShotIds.length} 镜</Tag>
+                                                    </div>
+                                                    <div className="text-[11px] text-muted-foreground">
+                                                        {selectedSuite.category.l1} / {selectedSuite.category.l2}
+                                                    </div>
+                                                    <Button
+                                                        size="small"
+                                                        icon={<BookOpen className="size-3.5" />}
+                                                        disabled={busy}
+                                                        onClick={() => setSuiteModalOpen(true)}
+                                                    >
+                                                        更换套图或调整分镜
+                                                    </Button>
+                                                </div>
+                                            ) : (
+                                                <Button block size="small" icon={<BookOpen className="size-3.5" />} disabled={busy} onClick={() => setSuiteModalOpen(true)}>
+                                                    浏览 1,173 套内置电商套图
+                                                </Button>
+                                            )}
+                                        </div>
                                     ) : null}
                                 </div>
-                            ))}
-                            {styleRefs.length < MAX_STYLE_REFS ? (
-                                <Button size="small" icon={<ImagePlus className="size-3.5" />} disabled={busy} onClick={() => styleRefInputRef.current?.click()}>
-                                    添加风格图
+                            </div>
+
+                            {/* 3. 核心参数：平台/张数 + 语言/比例 整齐两列 */}
+                            <div className="grid grid-cols-2 gap-2.5">
+                                <div className={planMode === "ai" ? "flex flex-col gap-1" : "col-span-2 flex flex-col gap-1"}>
+                                    <label className="text-xs font-medium text-muted-foreground">目标平台</label>
+                                    <Select
+                                        disabled={busy}
+                                        value={platform}
+                                        onChange={(val) => setPlatform(val as PlatformId)}
+                                        options={Object.values(PLATFORM_PLAYBOOKS).map((item) => ({ value: item.id, label: item.name }))}
+                                    />
+                                </div>
+                                {planMode === "ai" ? (
+                                    <div className="flex flex-col gap-1">
+                                        <label className="text-xs font-medium text-muted-foreground">生成数量（1~12）</label>
+                                        <InputNumber
+                                            className="w-full"
+                                            disabled={busy}
+                                            min={1}
+                                            max={12}
+                                            value={count}
+                                            onChange={(val) => setCount(Math.min(12, Math.max(1, Number(val) || 6)))}
+                                        />
+                                    </div>
+                                ) : null}
+                                <div className="flex flex-col gap-1">
+                                    <label className="text-xs font-medium text-muted-foreground">目标语言</label>
+                                    <Select disabled={busy} value={copyLanguage} onChange={setCopyLanguage} options={[...LANGUAGE_OPTIONS]} />
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                    <label className="text-xs font-medium text-muted-foreground">尺寸比例</label>
+                                    <Select
+                                        disabled={busy}
+                                        value={size}
+                                        onChange={setSize}
+                                        optionLabelProp="shortLabel"
+                                        options={RATIO_OPTIONS.map((item) => ({
+                                            value: item.value,
+                                            label: item.label,
+                                            shortLabel: item.shortLabel,
+                                        }))}
+                                    />
+                                </div>
+                            </div>
+
+                            {/* 4. 卖点与画面要求 */}
+                            <div className="flex flex-col gap-1">
+                                <label className="text-xs font-medium text-muted-foreground">
+                                    {suiteKind === "main" ? "主图卖点与画面要求" : "详情页叙事与卖点"}
+                                </label>
+                                <Input.TextArea
+                                    disabled={busy}
+                                    autoSize={{ minRows: 2, maxRows: 4 }}
+                                    value={requirement}
+                                    onChange={(e) => setRequirement(e.target.value)}
+                                    placeholder="描述核心卖点、背景材质或风格偏好（留空则由 AI 识图自动提炼）"
+                                />
+                            </div>
+
+                            {/* 5. 可折叠「风格参考与高级设置」（保持首屏清爽不拥挤） */}
+                            <div className="overflow-hidden rounded-lg border border-border/80 bg-muted/15">
+                                <button
+                                    type="button"
+                                    onClick={() => setAdvancedOpen((prev) => !prev)}
+                                    className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-muted/35"
+                                >
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-1.5 text-xs font-medium">
+                                            <SlidersHorizontal className="size-3.5 text-muted-foreground" />
+                                            <span>风格参考与高级设置</span>
+                                        </div>
+                                        {!advancedOpen ? (
+                                            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{advancedSummaryParts.join(" · ")}</div>
+                                        ) : null}
+                                    </div>
+                                    {advancedOpen ? (
+                                        <ChevronUp className="size-4 shrink-0 text-muted-foreground" />
+                                    ) : (
+                                        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+                                    )}
+                                </button>
+
+                                {advancedOpen ? (
+                                    <div className="flex flex-col gap-3 border-t border-border/70 px-3 py-3">
+                                        {/* 可选风格参考图 */}
+                                        <div
+                                            {...dropProps("style")}
+                                            className={`rounded-md border p-2 transition ${
+                                                dragTarget === "style"
+                                                    ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                                                    : "border-dashed border-border/80 bg-card/50"
+                                            }`}
+                                        >
+                                            <div className="mb-1.5 flex items-center justify-between">
+                                                <span className="text-[11px] font-medium text-muted-foreground">
+                                                    {dragTarget === "style" ? "松开上传风格参考图" : "风格参考图（可选，拖拽上传）"}
+                                                </span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    {styleRefs.length}/{MAX_STYLE_REFS}
+                                                </span>
+                                            </div>
+                                            <input
+                                                ref={styleRefInputRef}
+                                                type="file"
+                                                accept={IMAGE_ACCEPT}
+                                                multiple
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                    addFiles(e.target.files, "style");
+                                                    e.target.value = "";
+                                                }}
+                                            />
+                                            <div className="thin-scrollbar flex max-h-28 flex-wrap items-center gap-2 overflow-y-auto">
+                                                {styleRefs.map((img) => (
+                                                    <div key={img.id} className="group relative size-12 shrink-0 overflow-hidden rounded-md border border-border">
+                                                        <img src={img.url} alt={img.file.name} className="size-full object-cover" />
+                                                        <span className="absolute left-0.5 top-0.5 rounded bg-black/65 px-1 text-[9px] text-white">
+                                                            {img.handle}
+                                                        </span>
+                                                        {!busy ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeImage(img.id, "style")}
+                                                                className="absolute right-0.5 top-0.5 rounded-full bg-black/65 p-0.5 text-white opacity-0 transition group-hover:opacity-100"
+                                                            >
+                                                                <X className="size-2.5" />
+                                                            </button>
+                                                        ) : null}
+                                                    </div>
+                                                ))}
+                                                {styleRefs.length < MAX_STYLE_REFS ? (
+                                                    <Button
+                                                        size="small"
+                                                        icon={<ImagePlus className="size-3.5" />}
+                                                        disabled={busy}
+                                                        onClick={() => styleRefInputRef.current?.click()}
+                                                    >
+                                                        添加风格图
+                                                    </Button>
+                                                ) : null}
+                                            </div>
+                                        </div>
+
+                                        {/* 同时生图并发数 */}
+                                        <div className="flex flex-col gap-1.5">
+                                            <div className="flex items-center justify-between text-xs">
+                                                <span className="text-muted-foreground">同时生图并发数</span>
+                                            </div>
+                                            <Segmented
+                                                block
+                                                size="small"
+                                                disabled={busy}
+                                                value={concurrency}
+                                                onChange={(val) => setConcurrency(Number(val) || DEFAULT_CONCURRENCY)}
+                                                options={[
+                                                    { label: "1 路稳妥", value: 1 },
+                                                    { label: "2 路推荐", value: 2 },
+                                                    { label: "3 路极速", value: 3 },
+                                                ]}
+                                            />
+                                        </div>
+
+                                        {/* 开关项 */}
+                                        <div className="flex flex-col gap-2 rounded-md border border-border/70 bg-card/60 p-2.5">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div>
+                                                    <div className="text-xs font-medium">专家模式</div>
+                                                    <div className="text-[11px] text-muted-foreground">更深入拆解卖点与商业构图</div>
+                                                </div>
+                                                <Switch size="small" disabled={busy} checked={expertMode} onChange={setExpertMode} />
+                                            </div>
+                                            <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
+                                                <div>
+                                                    <div className="text-xs font-medium">商品像素保真</div>
+                                                    <div className="text-[11px] text-muted-foreground">强约束商品形态、配色与部件不走样</div>
+                                                </div>
+                                                <Switch size="small" disabled={busy} checked={pixelProtected} onChange={setPixelProtected} />
+                                            </div>
+                                        </div>
+
+                                        {/* 模型快速切换 */}
+                                        <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-medium text-muted-foreground">模型渠道</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openConfigDialog(false, "channels")}
+                                                    className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                                                >
+                                                    <Settings2 className="size-3" />
+                                                    管理渠道
+                                                </button>
+                                            </div>
+                                            <div className="flex flex-col gap-1">
+                                                <span className="text-[11px] text-muted-foreground">分析 / 策划模型</span>
+                                                <Select
+                                                    size="small"
+                                                    disabled={busy}
+                                                    value={activeTextModel || undefined}
+                                                    placeholder="选择多模态策划模型"
+                                                    options={textModelOptions}
+                                                    onChange={(val) => updateConfig("textModel", val)}
+                                                />
+                                            </div>
+                                            <div className="flex flex-col gap-1">
+                                                <span className="text-[11px] text-muted-foreground">批量生图模型</span>
+                                                <Select
+                                                    size="small"
+                                                    disabled={busy}
+                                                    value={activeImageModel || undefined}
+                                                    placeholder="选择生图模型"
+                                                    options={imageModelOptions}
+                                                    onChange={(val) => updateConfig("imageModel", val)}
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                ) : null}
+                            </div>
+                        </div>
+
+                        {/* Sticky 吸底主操作栏：永远可见，无需滚动找按钮 */}
+                        <div className="shrink-0 border-t border-border/80 bg-card/95 px-4 py-3 backdrop-blur-sm">
+                            <button
+                                type="button"
+                                onClick={() => setAdvancedOpen(true)}
+                                className="mb-2.5 flex w-full items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground transition hover:bg-muted/70"
+                                title="点击在高级设置中切换模型"
+                            >
+                                <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                    <span className={`size-1.5 shrink-0 rounded-full ${textModelReady && imageModelReady ? "bg-emerald-500" : "bg-amber-500"}`} />
+                                    <span className="truncate">
+                                        策划: <strong className="font-medium text-foreground">{modelOptionName(activeTextModel) || "未配置"}</strong>
+                                    </span>
+                                    <span className="text-border">|</span>
+                                    <span className="truncate">
+                                        生图: <strong className="font-medium text-foreground">{modelOptionName(activeImageModel) || "未配置"}</strong>
+                                    </span>
+                                </span>
+                                <Settings2 className="size-3 shrink-0" />
+                            </button>
+
+                            {stage === "analyzing" ? (
+                                <Button danger size="large" block icon={<Square className="size-4" />} onClick={() => controllerRef.current?.abort()}>
+                                    取消分析
                                 </Button>
-                            ) : null}
+                            ) : (
+                                <Button
+                                    type="primary"
+                                    size="large"
+                                    block
+                                    icon={<Sparkles className="size-4" />}
+                                    disabled={busy}
+                                    onClick={() => void startAnalyze()}
+                                >
+                                    {shots.length ? "重新分析产品并规划" : "分析产品并规划套图"}
+                                </Button>
+                            )}
                         </div>
-                    </div>
+                    </section>
+                ) : null}
 
-                    {/* 专家模式 & 商品像素保护 */}
-                    <div className="flex flex-col gap-2 rounded-md border border-border p-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                            <div>
-                                <div className="text-xs font-medium">专家模式</div>
-                                <div className="text-[11px] text-muted-foreground">开启后推理更深入，卖点拆解与构图更细致</div>
-                            </div>
-                            <Switch size="small" disabled={busy} checked={expertMode} onChange={setExpertMode} />
-                        </div>
-                        <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-                            <div>
-                                <div className="text-xs font-medium">商品像素保真</div>
-                                <div className="text-[11px] text-muted-foreground">强约束保持原商品形态、配色与部件不走样</div>
-                            </div>
-                            <Switch size="small" disabled={busy} checked={pixelProtected} onChange={setPixelProtected} />
-                        </div>
-                    </div>
-
-                    {/* 主按钮 */}
-                    <div className="mt-auto flex flex-col gap-2 pt-1">
-                        {stage === "analyzing" ? (
-                            <Button danger block icon={<Square className="size-4" />} onClick={() => controllerRef.current?.abort()}>
-                                取消分析
-                            </Button>
-                        ) : (
-                            <Button type="primary" size="large" block icon={<Sparkles className="size-4" />} disabled={busy} onClick={() => void startAnalyze()}>
-                                {shots.length ? "重新分析产品并规划" : "分析产品并规划套图"}
-                            </Button>
-                        )}
-                    </div>
-                </section>
-
-                {/* 右侧规划确认与生成结果区 */}
-                <section className="flex min-h-0 flex-col rounded-lg border border-border bg-card shadow-sm lg:overflow-hidden">
+                {/* 右侧规划确认与生成结果主舞台 */}
+                <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
                     {stage === "input" ? (
-                        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-                            <div className="flex size-12 items-center justify-center rounded-xl border border-border bg-muted/40">
-                                <LayoutGrid className="size-6 text-primary" />
-                            </div>
-                            <div className="max-w-md space-y-1.5">
-                                <h2 className="text-base font-semibold">上传商品图，一键生成整套电商主图与详情图</h2>
-                                <p className="text-xs leading-relaxed text-muted-foreground">
-                                    AI 先识别商品材质、结构与卖点，自动锁定全套统一配色与布光并列出分镜脚本；你确认微调文案后再并发出图，每张成品支持一键送入无限画布继续精修。
-                                </p>
-                            </div>
-                            <div className="flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">
-                                <Tag>25 种商业电商模板</Tag>
-                                <Tag>1,173 套内置全品类套图</Tag>
-                                <Tag>6 大平台合规规则</Tag>
-                                <Tag>单张 / 整套直达无限画布</Tag>
+                        <div className="thin-scrollbar flex-1 overflow-y-auto px-6 py-8">
+                            <div className="mx-auto flex max-w-3xl flex-col gap-6">
+                                {/* 引导头 */}
+                                <div className="flex flex-col items-start gap-2">
+                                    <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+                                        <Wand2 className="size-3.5 text-primary" />
+                                        <span>EcomGen 商业套图工作流 · 深度打通无限画布</span>
+                                    </div>
+                                    <h2 className="text-xl font-semibold tracking-tight">上传商品实拍图，一键生成高转化主图与详情图组</h2>
+                                    <p className="text-sm leading-relaxed text-muted-foreground">
+                                        先由多模态模型识别商品材质与核心卖点，锁定整套统一视觉风格并生成可编辑分镜；确认后再并发出图，单张或整套可一键送入无限画布二次精修。
+                                    </p>
+                                </div>
+
+                                {/* 3 步流程卡片 */}
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                    {[
+                                        { step: "01", title: "上传真值商品图", desc: "支持多角度实拍图（最多 30 张）与可选风格参考图，自动保留主体结构。" },
+                                        { step: "02", title: "锁定风格与分镜", desc: "支持 AI 智能规划、25 种商业模板与 1,173 套内置全品类套图，逐镜可改。" },
+                                        { step: "03", title: "并发出图 & 进画布", desc: "支持单张改词重绘、ZIP 批量打包，或一键连线送入无限画布精修细节。" },
+                                    ].map((item) => (
+                                        <div key={item.step} className="rounded-xl border border-border/70 bg-muted/20 p-4">
+                                            <div className="mb-2 inline-flex rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                                                STEP {item.step}
+                                            </div>
+                                            <div className="text-sm font-medium">{item.title}</div>
+                                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{item.desc}</p>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                {/* 快捷入口：一键浏览套图库 + 常用卖点预设 */}
+                                <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/15 p-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <div className="text-sm font-medium">快速起步</div>
+                                            <div className="text-xs text-muted-foreground">点选风格预设自动填入左侧要求，或直接从 1,173 套全品类套图库挑模板</div>
+                                        </div>
+                                        <Button icon={<BookOpen className="size-4" />} onClick={() => setSuiteModalOpen(true)}>
+                                            浏览 1,173 套内置套图
+                                        </Button>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        {QUICK_REQUIREMENT_PRESETS.map((preset) => (
+                                            <button
+                                                key={preset.label}
+                                                type="button"
+                                                onClick={() => {
+                                                    setRequirement(preset.text);
+                                                    setSidebarOpen(true);
+                                                    message.success(`已填入「${preset.label}」风格要求`);
+                                                }}
+                                                className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-foreground transition hover:border-primary hover:bg-primary/5"
+                                            >
+                                                + {preset.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* 最近本地套图任务（一键恢复） */}
+                                {historyItems.length > 0 ? (
+                                    <div className="flex flex-col gap-2.5">
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-sm font-medium">最近套图任务（本地缓存）</span>
+                                            <span className="text-xs text-muted-foreground">点击即可恢复分镜与已生成成品</span>
+                                        </div>
+                                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                            {historyItems.map((item) => (
+                                                <div
+                                                    key={item.id}
+                                                    className="group flex items-center gap-3 rounded-xl border border-border/80 bg-card p-2.5 transition hover:border-primary/60"
+                                                >
+                                                    <div className="size-14 shrink-0 overflow-hidden rounded-lg border border-border bg-muted/30">
+                                                        {historyCoverUrls[item.id] ? (
+                                                            <img src={historyCoverUrls[item.id]} alt={item.title} className="size-full object-cover" />
+                                                        ) : (
+                                                            <div className="flex size-full items-center justify-center text-muted-foreground">
+                                                                <Sparkles className="size-4" />
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="truncate text-xs font-medium">{item.title}</div>
+                                                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                                                            <span>{item.suiteKind === "main" ? "主图组" : "详情图组"}</span>
+                                                            <span>·</span>
+                                                            <span>
+                                                                已成图 {item.successShots}/{item.totalShots}
+                                                            </span>
+                                                            <span>·</span>
+                                                            <span>{formatRelativeTime(item.updatedAt)}</span>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex shrink-0 items-center gap-1">
+                                                        <Button size="small" onClick={() => restoreHistoryItem(item)}>
+                                                            恢复
+                                                        </Button>
+                                                        <Tooltip title="删除记录">
+                                                            <Button
+                                                                size="small"
+                                                                type="text"
+                                                                danger
+                                                                icon={<Trash2 className="size-3.5" />}
+                                                                onClick={() => void deleteHistoryItem(item.id)}
+                                                            />
+                                                        </Tooltip>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ) : null}
                             </div>
                         </div>
                     ) : stage === "analyzing" ? (
                         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8">
                             <Spin size="large" />
-                            <div className="text-sm font-medium">正在使用多模态模型深度分析商品特征并编排分镜...</div>
+                            <div className="text-center">
+                                <div className="text-sm font-medium">正在使用多模态模型深度分析商品特征并编排分镜…</div>
+                                <div className="mt-1 text-xs text-muted-foreground">当前策划模型：{modelOptionLabel(aiConfig, activeTextModel)}</div>
+                            </div>
                             {streamPreview ? (
-                                <pre className="max-h-56 w-full max-w-2xl overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                                <pre className="thin-scrollbar max-h-60 w-full max-w-2xl overflow-y-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/30 p-3.5 text-xs text-muted-foreground">
                                     {streamPreview}
                                 </pre>
                             ) : null}
                         </div>
                     ) : stage === "reviewing" ? (
                         <>
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                            {/* 分镜确认顶栏 */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 px-4 py-3">
                                 <div className="flex items-center gap-2">
-                                    <span className="text-sm font-semibold">确认分镜规划（共 {shots.length} 张）</span>
-                                    <Tag color="blue">确认后再调用生图模型</Tag>
+                                    <span className="text-sm font-semibold">确认分镜规划</span>
+                                    <Tag color="blue" className="m-0">
+                                        共 {shots.length} 张
+                                    </Tag>
+                                    <span className="hidden text-xs text-muted-foreground md:inline">微调文案与画面描述后再批量出图</span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
                                     <Button size="small" icon={<Plus className="size-3.5" />} onClick={addCustomShot}>
@@ -762,88 +1391,153 @@ export default function EcomSuitePage() {
                                 </div>
                             </div>
 
-                            <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-                                {productSummary ? (
-                                    <Alert type="info" showIcon message="AI 商品分析结论" description={productSummary} />
-                                ) : null}
+                            <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
+                                {/* 可折叠：商品分析结论 + 全局风格锁定（默认紧凑，把垂直空间留给分镜卡片） */}
+                                <div className="rounded-xl border border-border/80 bg-muted/20">
+                                    <button
+                                        type="button"
+                                        onClick={() => setStyleLockExpanded((prev) => !prev)}
+                                        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-muted/35"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-2 text-xs font-semibold">
+                                                <Sparkles className="size-3.5 text-primary" />
+                                                <span>AI 商品分析 &amp; 全局风格锁定</span>
+                                            </div>
+                                            {!styleLockExpanded ? (
+                                                <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+                                                    {campaignStyleLock || productSummary || "点击展开查看商品分析结论与全局统一风格锚点"}
+                                                </p>
+                                            ) : null}
+                                        </div>
+                                        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-primary">
+                                            {styleLockExpanded ? "收起" : "展开编辑"}
+                                            {styleLockExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                                        </span>
+                                    </button>
 
-                                <div className="rounded-md border border-border p-3">
-                                    <div className="mb-1.5 text-xs font-medium text-muted-foreground">全局风格锁定（Campaign Style Lock · 保证整套图色调与光影统一）</div>
-                                    <Input.TextArea
-                                        rows={2}
-                                        value={campaignStyleLock}
-                                        onChange={(e) => setCampaignStyleLock(e.target.value)}
-                                        placeholder="描述全套统一配色、背景材质、布光方向与字效风格"
-                                    />
+                                    {styleLockExpanded ? (
+                                        <div className="flex flex-col gap-3 border-t border-border/70 px-3.5 py-3">
+                                            {productSummary ? (
+                                                <div className="rounded-lg bg-card/80 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                                                    <span className="font-medium text-foreground">商品识别结论：</span>
+                                                    {productSummary}
+                                                </div>
+                                            ) : null}
+                                            <div className="flex flex-col gap-1">
+                                                <label className="text-xs font-medium text-muted-foreground">
+                                                    全局风格锁定（Campaign Style Lock · 决定整套图色调、材质与光影统一）
+                                                </label>
+                                                <Input.TextArea
+                                                    autoSize={{ minRows: 2, maxRows: 4 }}
+                                                    value={campaignStyleLock}
+                                                    onChange={(e) => setCampaignStyleLock(e.target.value)}
+                                                    placeholder="描述全套统一配色、背景材质、布光方向与字效风格"
+                                                />
+                                            </div>
+                                        </div>
+                                    ) : null}
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                                {/* 舒展分镜卡片网格（每张头部两行，不再硬塞 5 个控件） */}
+                                <div
+                                    className={`grid gap-3.5 ${
+                                        sidebarOpen ? "grid-cols-1 2xl:grid-cols-2" : "grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3"
+                                    }`}
+                                >
                                     {shots.map((shot, idx) => {
                                         const roleMeta = SHOT_ROLE_META[shot.shotRole] || SHOT_ROLE_META.DETAIL;
                                         return (
-                                            <div key={shot.id} className="flex flex-col gap-2.5 rounded-lg border border-border p-3">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                                                        <span className="shrink-0 text-xs font-semibold text-muted-foreground">#{idx + 1}</span>
-                                                        <Input
-                                                            size="small"
-                                                            value={shot.displayName}
-                                                            onChange={(e) => updateShot(shot.id, { displayName: e.target.value })}
-                                                            placeholder="镜头名称"
-                                                        />
-                                                    </div>
-                                                    <Select
+                                            <div
+                                                key={shot.id}
+                                                className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-muted/15 p-3.5 transition hover:border-border"
+                                            >
+                                                {/* Row 1: 序号 + 镜头名称 + 删除 */}
+                                                <div className="flex items-center gap-2">
+                                                    <span className="flex h-6 min-w-7 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 text-xs font-semibold text-muted-foreground">
+                                                        #{idx + 1}
+                                                    </span>
+                                                    <Input
                                                         size="small"
-                                                        className="w-28 shrink-0"
-                                                        value={shot.shotRole}
-                                                        onChange={(val) => updateShot(shot.id, { shotRole: val as ShotRole })}
-                                                        options={SHOT_ROLES.map((role) => ({ value: role, label: SHOT_ROLE_META[role].label }))}
-                                                    />
-                                                    <Select
-                                                        size="small"
-                                                        className="w-20 shrink-0"
-                                                        value={shot.size}
-                                                        onChange={(val) => updateShot(shot.id, { size: val })}
-                                                        options={RATIO_OPTIONS.map((r) => ({ value: r.value, label: r.value }))}
+                                                        value={shot.displayName}
+                                                        onChange={(e) => updateShot(shot.id, { displayName: e.target.value })}
+                                                        placeholder="镜头名称"
+                                                        className="font-medium"
                                                     />
                                                     <Tooltip title="删除分镜">
-                                                        <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} onClick={() => removeShot(shot.id)} />
+                                                        <Button
+                                                            size="small"
+                                                            type="text"
+                                                            danger
+                                                            icon={<Trash2 className="size-3.5" />}
+                                                            onClick={() => removeShot(shot.id)}
+                                                        />
                                                     </Tooltip>
                                                 </div>
 
-                                                <div className="grid grid-cols-2 gap-2">
-                                                    <Input
-                                                        size="small"
-                                                        addonBefore="主标题"
-                                                        value={shot.headline}
-                                                        onChange={(e) => updateShot(shot.id, { headline: e.target.value })}
-                                                        placeholder="留空则不出主标题"
-                                                    />
-                                                    <Input
-                                                        size="small"
-                                                        addonBefore="副标题"
-                                                        value={shot.subheadline}
-                                                        onChange={(e) => updateShot(shot.id, { subheadline: e.target.value })}
-                                                        placeholder="留空则不出副标题"
-                                                    />
+                                                {/* Row 2: 角色 + 比例 + 像素保真 */}
+                                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-card/70 px-2.5 py-1.5">
+                                                    <div className="flex items-center gap-2">
+                                                        <Select
+                                                            size="small"
+                                                            className="w-28"
+                                                            value={shot.shotRole}
+                                                            onChange={(val) => updateShot(shot.id, { shotRole: val as ShotRole })}
+                                                            options={SHOT_ROLES.map((role) => ({ value: role, label: SHOT_ROLE_META[role].label }))}
+                                                        />
+                                                        <Select
+                                                            size="small"
+                                                            className="w-24"
+                                                            value={shot.size}
+                                                            onChange={(val) => updateShot(shot.id, { size: val })}
+                                                            options={RATIO_OPTIONS.map((r) => ({ value: r.value, label: r.shortLabel }))}
+                                                        />
+                                                        <Tag color={roleMeta.color} className="m-0 hidden text-[11px] sm:inline-block">
+                                                            {shot.assetType}
+                                                        </Tag>
+                                                    </div>
+                                                    <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                                                        <span>像素保真</span>
+                                                        <Switch
+                                                            size="small"
+                                                            checked={shot.pixelProtected}
+                                                            onChange={(checked) => updateShot(shot.id, { pixelProtected: checked })}
+                                                        />
+                                                    </label>
                                                 </div>
 
-                                                <Input.TextArea
-                                                    rows={3}
-                                                    value={shot.prompt}
-                                                    onChange={(e) => updateShot(shot.id, { prompt: e.target.value })}
-                                                    placeholder="最终生图提示词"
-                                                    className="text-xs"
-                                                />
+                                                {/* Row 3: 主副标题（清晰双列，去掉占宽的 addonBefore） */}
+                                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                                    <div className="flex flex-col gap-1">
+                                                        <span className="text-[11px] text-muted-foreground">画面主标题</span>
+                                                        <Input
+                                                            size="small"
+                                                            value={shot.headline}
+                                                            onChange={(e) => updateShot(shot.id, { headline: e.target.value })}
+                                                            placeholder="留空则不出主标题"
+                                                        />
+                                                    </div>
+                                                    <div className="flex flex-col gap-1">
+                                                        <span className="text-[11px] text-muted-foreground">画面副标题</span>
+                                                        <Input
+                                                            size="small"
+                                                            value={shot.subheadline}
+                                                            onChange={(e) => updateShot(shot.id, { subheadline: e.target.value })}
+                                                            placeholder="留空则不出副标题"
+                                                        />
+                                                    </div>
+                                                </div>
 
-                                                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                                    <Tag color={roleMeta.color} className="m-0">
-                                                        {roleMeta.label} · {shot.assetType}
-                                                    </Tag>
-                                                    <label className="flex items-center gap-1.5">
-                                                        <span>像素保真</span>
-                                                        <Switch size="small" checked={shot.pixelProtected} onChange={(checked) => updateShot(shot.id, { pixelProtected: checked })} />
-                                                    </label>
+                                                {/* Row 4: 生图提示词 */}
+                                                <div className="flex flex-col gap-1">
+                                                    <span className="text-[11px] text-muted-foreground">生图提示词</span>
+                                                    <Input.TextArea
+                                                        autoSize={{ minRows: 2, maxRows: 5 }}
+                                                        value={shot.prompt}
+                                                        onChange={(e) => updateShot(shot.id, { prompt: e.target.value })}
+                                                        placeholder="最终生图提示词"
+                                                        className="text-xs"
+                                                    />
                                                 </div>
                                             </div>
                                         );
@@ -853,13 +1547,26 @@ export default function EcomSuitePage() {
                         </>
                     ) : (
                         <>
-                            {/* 生成结果顶部工具栏 */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                            {/* 生成结果顶部工具栏：主次分组清晰，避免按钮堆砌 */}
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/80 px-4 py-2.5">
                                 <div className="flex flex-wrap items-center gap-2">
                                     <span className="text-sm font-semibold">生成结果</span>
-                                    <span className="text-xs text-muted-foreground">
-                                        成功 {totals.done} 张 · 失败 {totals.failed} 张 · 共 {totals.total} 张
-                                    </span>
+                                    <div className="flex items-center gap-1.5 text-xs">
+                                        <Tag color="green" className="m-0">
+                                            成功 {totals.done}
+                                        </Tag>
+                                        {totals.running > 0 ? (
+                                            <Tag color="processing" className="m-0">
+                                                生成中 {totals.running}
+                                            </Tag>
+                                        ) : null}
+                                        {totals.failed > 0 ? (
+                                            <Tag color="error" className="m-0">
+                                                失败 {totals.failed}
+                                            </Tag>
+                                        ) : null}
+                                        <span className="text-muted-foreground">/ 共 {totals.total} 张</span>
+                                    </div>
                                     {stage === "generating" ? (
                                         <Button size="small" danger icon={<Square className="size-3.5" />} onClick={() => controllerRef.current?.abort()}>
                                             停止生成
@@ -867,26 +1574,32 @@ export default function EcomSuitePage() {
                                     ) : null}
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                     <Checkbox
                                         checked={allSuccessSelected}
                                         indeterminate={selectedShotIds.length > 0 && !allSuccessSelected}
                                         disabled={!successShots.length}
                                         onChange={(e) => setSelectedShotIds(e.target.checked ? successShots.map((s) => s.id) : [])}
                                     >
-                                        全选
+                                        <span className="text-xs">全选</span>
                                     </Checkbox>
+
+                                    <div className="mx-1 hidden h-4 w-px bg-border sm:block" />
+
                                     <Button size="small" icon={<ArrowLeft className="size-3.5" />} disabled={busy} onClick={() => setStage("reviewing")}>
                                         调整规划
                                     </Button>
+
                                     {totals.failed > 0 ? (
                                         <Button size="small" icon={<RefreshCw className="size-3.5" />} disabled={busy} onClick={() => void retryFailed()}>
                                             重试失败 ({totals.failed})
                                         </Button>
                                     ) : null}
+
                                     <Button size="small" icon={<Download className="size-3.5" />} disabled={!successShots.length} onClick={() => void downloadZip()}>
-                                        批量下载
+                                        下载 ZIP
                                     </Button>
+
                                     <Button
                                         size="small"
                                         type="primary"
@@ -894,16 +1607,26 @@ export default function EcomSuitePage() {
                                         disabled={!successShots.length || busy}
                                         onClick={() => setCanvasModalOpen(true)}
                                     >
-                                        整套进无限画布
+                                        整套进画布
                                     </Button>
-                                    <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={clearResults}>
-                                        清空
-                                    </Button>
+
+                                    <Popconfirm
+                                        title="清空当前生成结果？"
+                                        description="将保留左侧已上传的商品图与配置参数。"
+                                        okText="清空"
+                                        cancelText="取消"
+                                        disabled={busy}
+                                        onConfirm={clearResultsOnly}
+                                    >
+                                        <Tooltip title="清空结果">
+                                            <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} disabled={busy} />
+                                        </Tooltip>
+                                    </Popconfirm>
                                 </div>
                             </div>
 
                             {stage === "generating" ? (
-                                <div className="border-b border-border px-4 py-2">
+                                <div className="border-b border-border/70 px-4 py-2">
                                     <Progress
                                         size="small"
                                         percent={totals.total ? Math.round(((totals.done + totals.failed) / totals.total) * 100) : 0}
@@ -917,13 +1640,24 @@ export default function EcomSuitePage() {
                                     <Empty description="暂无生成结果" className="my-20" />
                                 ) : (
                                     <Image.PreviewGroup>
-                                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                                        <div
+                                            className={`grid gap-4 ${
+                                                sidebarOpen
+                                                    ? "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+                                                    : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                                            }`}
+                                        >
                                             {shots.map((shot, idx) => {
                                                 const roleMeta = SHOT_ROLE_META[shot.shotRole] || SHOT_ROLE_META.DETAIL;
                                                 const checked = selectedShotIds.includes(shot.id);
+                                                const errorInfo = shot.status === "failed" ? formatShotError(shot.error) : null;
                                                 return (
-                                                    <div key={shot.id} className="flex flex-col overflow-hidden rounded-lg border border-border bg-background/40">
-                                                        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+                                                    <div
+                                                        key={shot.id}
+                                                        className="group flex flex-col overflow-hidden rounded-xl border border-border/80 bg-muted/15 transition hover:border-primary/40"
+                                                    >
+                                                        {/* 卡片头 */}
+                                                        <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
                                                             <div className="flex min-w-0 items-center gap-2">
                                                                 <Checkbox
                                                                     checked={checked}
@@ -934,7 +1668,7 @@ export default function EcomSuitePage() {
                                                                         )
                                                                     }
                                                                 />
-                                                                <span className="truncate text-xs font-medium">
+                                                                <span className="truncate text-xs font-medium" title={shot.displayName}>
                                                                     {idx + 1}. {shot.displayName}
                                                                 </span>
                                                             </div>
@@ -943,32 +1677,77 @@ export default function EcomSuitePage() {
                                                             </Tag>
                                                         </div>
 
-                                                        <div className="relative flex aspect-square items-center justify-center bg-muted/20">
+                                                        {/* 预览区 */}
+                                                        <div className="relative flex aspect-square items-center justify-center bg-muted/25">
                                                             {shot.status === "success" && shot.url ? (
-                                                                <Image
-                                                                    src={shot.url}
-                                                                    alt={shot.displayName}
-                                                                    className="max-h-full max-w-full object-contain"
-                                                                    rootClassName="flex size-full items-center justify-center"
-                                                                />
+                                                                <>
+                                                                    <Image
+                                                                        src={shot.url}
+                                                                        alt={shot.displayName}
+                                                                        className="max-h-full max-w-full object-contain"
+                                                                        rootClassName="flex size-full items-center justify-center"
+                                                                    />
+                                                                    {shot.width && shot.height ? (
+                                                                        <span className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition group-hover:opacity-100">
+                                                                            {shot.width}×{shot.height} · {shot.size}
+                                                                        </span>
+                                                                    ) : null}
+                                                                </>
                                                             ) : shot.status === "running" ? (
                                                                 <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
                                                                     <Spin />
-                                                                    <span>正在生成...</span>
+                                                                    <span>正在生成…</span>
                                                                 </div>
                                                             ) : shot.status === "failed" ? (
-                                                                <div className="flex flex-col items-center gap-2 px-4 text-center">
-                                                                    <span className="text-xs text-destructive">{shot.error || "生成失败"}</span>
-                                                                    <Button size="small" icon={<RefreshCw className="size-3.5" />} disabled={busy} onClick={() => void regenerateOne(shot)}>
-                                                                        重新生成
-                                                                    </Button>
+                                                                <div className="flex flex-col items-center gap-2.5 px-4 text-center">
+                                                                    <div className="flex size-9 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+                                                                        <AlertCircle className="size-4" />
+                                                                    </div>
+                                                                    <div className="text-xs font-medium text-destructive">{errorInfo?.summary}</div>
+                                                                    {errorInfo?.detail ? (
+                                                                        <Popover
+                                                                            title="原始报错详情"
+                                                                            trigger="click"
+                                                                            content={
+                                                                                <pre className="max-h-48 max-w-sm overflow-auto whitespace-pre-wrap break-all text-[11px] text-muted-foreground">
+                                                                                    {errorInfo.detail}
+                                                                                </pre>
+                                                                            }
+                                                                        >
+                                                                            <button
+                                                                                type="button"
+                                                                                className="text-[11px] text-muted-foreground underline hover:text-foreground"
+                                                                            >
+                                                                                查看原始报错
+                                                                            </button>
+                                                                        </Popover>
+                                                                    ) : null}
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        <Button
+                                                                            size="small"
+                                                                            icon={<RefreshCw className="size-3.5" />}
+                                                                            disabled={busy}
+                                                                            onClick={() => void regenerateOne(shot)}
+                                                                        >
+                                                                            重试
+                                                                        </Button>
+                                                                        <Button
+                                                                            size="small"
+                                                                            icon={<Pencil className="size-3.5" />}
+                                                                            disabled={busy}
+                                                                            onClick={() => setEditingShotId(shot.id)}
+                                                                        >
+                                                                            改词
+                                                                        </Button>
+                                                                    </div>
                                                                 </div>
                                                             ) : (
-                                                                <span className="text-xs text-muted-foreground">排队等待生成...</span>
+                                                                <span className="text-xs text-muted-foreground">排队等待生成…</span>
                                                             )}
                                                         </div>
 
-                                                        <div className="flex items-center justify-between gap-2 border-t border-border p-2.5">
+                                                        {/* 卡片底栏：进画布 + 改词重绘 + 原词重绘 + 下载 */}
+                                                        <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-card/60 px-2.5 py-2">
                                                             <Button
                                                                 size="small"
                                                                 type="primary"
@@ -977,10 +1756,19 @@ export default function EcomSuitePage() {
                                                                 disabled={shot.status !== "success" || !shot.blob || Boolean(placingShotId)}
                                                                 onClick={() => void editSingleInCanvas(shot)}
                                                             >
-                                                                进入无限画布编辑
+                                                                进画布精修
                                                             </Button>
-                                                            <div className="flex items-center gap-1">
-                                                                <Tooltip title="重新生成此张">
+                                                            <div className="flex items-center gap-0.5">
+                                                                <Tooltip title="编辑文案/提示词并重绘">
+                                                                    <Button
+                                                                        size="small"
+                                                                        type="text"
+                                                                        icon={<Pencil className="size-3.5" />}
+                                                                        disabled={busy}
+                                                                        onClick={() => setEditingShotId(shot.id)}
+                                                                    />
+                                                                </Tooltip>
+                                                                <Tooltip title="按原词重新生成">
                                                                     <Button
                                                                         size="small"
                                                                         type="text"
@@ -1020,7 +1808,15 @@ export default function EcomSuitePage() {
                     setSelectedSuite(suite);
                     setSelectedSuiteShotIds(shotIds);
                     setPlanMode("suite");
+                    setSidebarOpen(true);
                 }}
+            />
+
+            <ShotEditModal
+                shot={editingShot}
+                busy={busy}
+                onClose={() => setEditingShotId(null)}
+                onSave={handleSaveEditedShot}
             />
 
             <Modal
@@ -1032,13 +1828,15 @@ export default function EcomSuitePage() {
                 okText="放入并打开画布"
             >
                 <div className="flex flex-col gap-2 py-2">
-                    <div className="text-xs text-muted-foreground">将原商品图与已选中的成品图按分组排布到目标画布（每张图保留各自生成提示词，进入画布可直接二次修改）。</div>
+                    <div className="text-xs text-muted-foreground">
+                        将原商品图与已选中的成品图按分组排布到目标画布（每张图保留各自生成提示词，进入画布可直接二次修改）。
+                    </div>
                     <Select
                         value={canvasTarget}
                         onChange={setCanvasTarget}
                         options={[
                             { value: "new", label: "新建画布项目" },
-                            ...projects.map((project) => ({ value: project.id, label: `追加到：${project.name}` })),
+                            ...projects.map((project) => ({ value: project.id, label: `追加到：${project.title || "未命名画布"}` })),
                         ]}
                     />
                 </div>

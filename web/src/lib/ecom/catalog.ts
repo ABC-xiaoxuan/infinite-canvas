@@ -142,9 +142,9 @@ export const LANGUAGE_OPTIONS = [
 ] as const;
 
 export const RATIO_OPTIONS = [
-    { value: "1:1", label: "1:1 · 方图（主图常用）" },
-    { value: "3:4", label: "3:4 · 竖版电商主图" },
-    { value: "4:3", label: "4:3 · 横版展示" },
-    { value: "9:16", label: "9:16 · 竖屏详情 / 信息流" },
-    { value: "16:9", label: "16:9 · 横屏 Banner" },
+    { value: "1:1", label: "1:1 · 方图（主图常用）", shortLabel: "1:1 方图" },
+    { value: "3:4", label: "3:4 · 竖版电商主图", shortLabel: "3:4 竖版" },
+    { value: "4:3", label: "4:3 · 横版展示", shortLabel: "4:3 横版" },
+    { value: "9:16", label: "9:16 · 竖屏详情 / 信息流", shortLabel: "9:16 竖屏" },
+    { value: "16:9", label: "16:9 · 横屏 Banner", shortLabel: "16:9 横屏" },
 ] as const;
