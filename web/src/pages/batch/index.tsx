@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { App, Alert, Button, Empty, Image, Input, InputNumber, Modal, Progress, Select, Space, Table, Tag, Tooltip } from "antd";
-import { CheckCircle2, Copy, Download, FileText, FolderOpen, ImagePlus, LayoutGrid, Play, RefreshCw, Save, Square, Trash2, Upload, X } from "lucide-react";
+import { CheckCircle2, Copy, Download, FileText, FolderOpen, ImagePlus, Layers, LayoutGrid, PanelLeftClose, PanelLeftOpen, Play, RefreshCw, Save, Square, Trash2, Upload, X } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { createZip } from "@/lib/zip";
@@ -61,6 +61,7 @@ export default function BatchPage() {
     const [canvasTarget, setCanvasTarget] = useState<string>("new");
     const [placing, setPlacing] = useState(false);
     const [dragTarget, setDragTarget] = useState<"inputs" | "ref" | null>(null);
+    const [sidebarOpen, setSidebarOpen] = useState(true);
     const controllerRef = useRef<AbortController | null>(null);
     const inputFileRef = useRef<HTMLInputElement>(null);
     const folderRef = useRef<HTMLInputElement>(null);
@@ -329,250 +330,275 @@ export default function BatchPage() {
     const previewCount = Math.min(PREVIEW_INPUTS, inputs.length) * expectedPerInput;
 
     return (
-        <main className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 lg:grid-cols-[400px_minmax(0,1fr)] lg:overflow-hidden">
-            <section className="thin-scrollbar flex flex-col gap-5 rounded-lg border border-stone-200 bg-card p-4 shadow-sm dark:border-stone-800 lg:min-h-0 lg:overflow-y-auto">
-                <div>
-                    <h1 className="text-2xl font-semibold text-stone-950 dark:text-stone-100">多图到多图</h1>
-                    <div className="mt-1 text-sm text-stone-500">先预览前两张原图的完整结果，确认后再批量处理。</div>
-                </div>
-
-                <div className="space-y-2">
-                    <div className="text-base font-semibold">快捷词</div>
-                    <Select value={presetId} onChange={selectPreset} disabled={busy} className="w-full" options={presets.map((item) => ({ value: item.id, label: item.builtin ? item.name : `${item.name}（自定义）` }))} />
-                    <div className="text-sm text-stone-500 dark:text-stone-400">{preset.description}</div>
-                    <Space wrap size={4}>
-                        <Button size="small" icon={<Save className="size-3.5" />} onClick={saveAsNewPreset}>
-                            保存为新快捷词
-                        </Button>
-                        {!preset.builtin ? (
-                            <>
-                                <Button size="small" icon={<Copy className="size-3.5" />} onClick={updateCustomPreset}>
-                                    更新当前快捷词
-                                </Button>
-                                <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={removeCustomPreset}>
-                                    删除
-                                </Button>
-                            </>
-                        ) : null}
-                    </Space>
-                </div>
-
-                <div
-                    {...dropProps("inputs")}
-                    className={`space-y-2 rounded-lg border p-2 transition ${dragTarget === "inputs" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed border-stone-200 dark:border-stone-800"}`}
-                >
-                    <div className="flex items-center justify-between">
-                        <span className="text-base font-semibold">原始图片（{inputs.length}）</span>
-                        <Space size={4}>
-                            <Button size="small" icon={<Upload className="size-3.5" />} onClick={() => inputFileRef.current?.click()} disabled={busy}>
-                                选择文件
+        <div className="flex h-full min-h-0 flex-col overflow-hidden bg-muted/20">
+            <div className="shrink-0 border-b border-border/80 bg-card/80 px-3 py-2 backdrop-blur-sm">
+                <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                        <Tooltip title={sidebarOpen ? "收起左侧配置栏，获得更宽预览视野" : "展开左侧配置栏"}>
+                            <Button
+                                size="small"
+                                type="text"
+                                icon={sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+                                onClick={() => setSidebarOpen((prev) => !prev)}
+                                className="hidden lg:inline-flex"
+                            >
+                                <span className="text-xs">{sidebarOpen ? "收起配置" : "展开配置"}</span>
                             </Button>
-                            <Button size="small" icon={<FolderOpen className="size-3.5" />} onClick={() => folderRef.current?.click()} disabled={busy}>
-                                选择文件夹
+                        </Tooltip>
+                        <div className="hidden h-4 w-px bg-border lg:block" />
+                        <div className="flex items-center gap-1.5 text-sm font-semibold">
+                            <Layers className="size-4 text-primary" />
+                            <span>多图到多图</span>
+                        </div>
+                        <span className="hidden text-xs text-muted-foreground sm:inline">先预览前两张原图结果，确认后再批量生成</span>
+                    </div>
+                    <Tag className="m-0">{totals.failed && phase === "done" ? "部分失败" : PHASE_TEXT[phase]}</Tag>
+                </div>
+            </div>
+
+            <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 lg:flex-row lg:overflow-hidden">
+                {sidebarOpen ? (
+                    <section className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm lg:min-h-0 lg:w-[392px]">
+                        <div className="thin-scrollbar flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-3.5">
+                            <div className="space-y-2">
+                                <div className="text-xs font-semibold text-muted-foreground">快捷词模板</div>
+                                <Select value={presetId} onChange={selectPreset} disabled={busy} className="w-full" options={presets.map((item) => ({ value: item.id, label: item.builtin ? item.name : `${item.name}（自定义）` }))} />
+                                <div className="text-xs leading-relaxed text-muted-foreground">{preset.description}</div>
+                                <Space wrap size={4}>
+                                    <Button size="small" icon={<Save className="size-3.5" />} onClick={saveAsNewPreset}>
+                                        保存为新快捷词
+                                    </Button>
+                                    {!preset.builtin ? (
+                                        <>
+                                            <Button size="small" icon={<Copy className="size-3.5" />} onClick={updateCustomPreset}>
+                                                更新当前快捷词
+                                            </Button>
+                                            <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={removeCustomPreset}>
+                                                删除
+                                            </Button>
+                                        </>
+                                    ) : null}
+                                </Space>
+                            </div>
+
+                            <div
+                                {...dropProps("inputs")}
+                                className={`space-y-2 rounded-lg border p-2.5 transition ${dragTarget === "inputs" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed border-border bg-muted/20"}`}
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold">原始图片（{inputs.length}）</span>
+                                    <Space size={4}>
+                                        <Button size="small" icon={<Upload className="size-3.5" />} onClick={() => inputFileRef.current?.click()} disabled={busy}>
+                                            文件
+                                        </Button>
+                                        <Button size="small" icon={<FolderOpen className="size-3.5" />} onClick={() => folderRef.current?.click()} disabled={busy}>
+                                            文件夹
+                                        </Button>
+                                        {inputs.length ? (
+                                            <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => (inputs.forEach((input) => URL.revokeObjectURL(input.url)), setInputs([]), resetResults())} />
+                                        ) : null}
+                                    </Space>
+                                </div>
+                                <input ref={inputFileRef} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(event) => (addInputs(event.target.files), (event.target.value = ""))} />
+                                <input ref={folderRef} type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={(event) => (addInputs(event.target.files), (event.target.value = ""))} />
+                                <div className="thin-scrollbar grid max-h-56 grid-cols-4 gap-2 overflow-y-auto">
+                                    {inputs.map((input, index) => (
+                                        <div key={input.id} className="group relative aspect-square overflow-hidden rounded-md border border-border bg-card" title={input.file.name}>
+                                            <img src={input.url} alt={input.file.name} className="size-full object-contain" />
+                                            <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 text-[10px] text-white">{input.file.name}</span>
+                                            <span className="absolute left-1 top-1 rounded bg-black/55 px-1 text-[10px] text-white">{index + 1}</span>
+                                            {!busy ? (
+                                                <div className="absolute right-1 top-1 hidden gap-0.5 group-hover:flex">
+                                                    {!isSku ? (
+                                                        <>
+                                                            <button type="button" className="rounded bg-black/60 px-1 text-[10px] text-white" onClick={() => moveInput(index, -1)}>
+                                                                ←
+                                                            </button>
+                                                            <button type="button" className="rounded bg-black/60 px-1 text-[10px] text-white" onClick={() => moveInput(index, 1)}>
+                                                                →
+                                                            </button>
+                                                        </>
+                                                    ) : null}
+                                                    <button type="button" className="rounded bg-black/60 p-0.5 text-white" onClick={() => removeInput(input.id)} aria-label="移除">
+                                                        <X className="size-3" />
+                                                    </button>
+                                                </div>
+                                            ) : null}
+                                        </div>
+                                    ))}
+                                </div>
+                                {!inputs.length ? <div className="text-xs text-muted-foreground">支持拖拽图片到此处上传，或选择 PNG / JPG / WebP。{isSku ? "SKU 任务需把图片命名为 1.png、2.jpg …" : ""}</div> : null}
+                            </div>
+
+                            {isSku || isScene ? (
+                                <div
+                                    {...dropProps("ref")}
+                                    className={`space-y-2 rounded-lg border p-2.5 transition ${dragTarget === "ref" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed border-border bg-muted/20"}`}
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-semibold">
+                                            参考图 · {preset.referenceImageRole}
+                                            {preset.referenceImageRequired ? <span className="text-destructive"> *</span> : null}
+                                        </span>
+                                        <Button size="small" icon={<ImagePlus className="size-3.5" />} disabled={busy} onClick={() => (isSku ? templateRef : sceneRef).current?.click()}>
+                                            上传
+                                        </Button>
+                                    </div>
+                                    <input ref={templateRef} type="file" accept={IMAGE_ACCEPT} hidden onChange={(event) => (setTemplate(event.target.files?.[0] || null), (event.target.value = ""))} />
+                                    <input ref={sceneRef} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(event) => (setSceneRefs((value) => [...value, ...Array.from(event.target.files || [])]), (event.target.value = ""))} />
+                                    <div className="flex flex-wrap gap-2">
+                                        {(isSku ? (template ? [template] : []) : sceneRefs).map((file, index) => (
+                                            <div key={`${file.name}-${index}`} className="group relative size-16 overflow-hidden rounded-md border border-border bg-card">
+                                                <FilePreview file={file} />
+                                                <button type="button" className="absolute right-1 top-1 hidden rounded bg-black/60 p-0.5 text-white group-hover:block" onClick={() => (isSku ? setTemplate(null) : setSceneRefs((value) => value.filter((_, i) => i !== index)))}>
+                                                    <X className="size-3" />
+                                                </button>
+                                            </div>
+                                        ))}
+                                        {!(isSku ? template : sceneRefs.length) ? <div className="text-xs text-muted-foreground">支持点击上传或直接拖拽图片到此处</div> : null}
+                                    </div>
+                                </div>
+                            ) : null}
+
+                            {isSku || isDimension ? (
+                                <div className="space-y-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-semibold">
+                                            参考文件
+                                            {preset.referenceFileRequired ? <span className="text-destructive"> *</span> : null}
+                                        </span>
+                                        <Space size={4}>
+                                            <Select size="small" value={encoding} onChange={setEncoding} options={[{ value: "utf-8", label: "UTF-8" }, { value: "gbk", label: "GBK" }]} className="w-24" />
+                                            <Button size="small" icon={<FileText className="size-3.5" />} disabled={busy} onClick={() => refFileRef.current?.click()}>
+                                                上传
+                                            </Button>
+                                        </Space>
+                                    </div>
+                                    <input ref={refFileRef} type="file" accept=".txt,.csv,text/plain,text/csv" hidden onChange={async (event) => {
+                                        const file = event.target.files?.[0];
+                                        event.target.value = "";
+                                        if (file) setRefFile({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+                                    }} />
+                                    <div className="text-xs text-muted-foreground">{preset.referenceFileRole}</div>
+                                    {refFile ? (
+                                        <div className="flex items-center justify-between rounded-md bg-secondary/70 px-2.5 py-1.5 text-xs">
+                                            <span className="truncate">
+                                                {refFile.name}
+                                                {isSku ? ` · ${names.length} 个有效名称` : ""}
+                                            </span>
+                                            <Button size="small" type="text" icon={<X className="size-3.5" />} onClick={() => setRefFile(null)} />
+                                        </div>
+                                    ) : null}
+                                    {refError ? <Alert type="error" showIcon title={refError} /> : null}
+                                </div>
+                            ) : null}
+
+                            <div className="space-y-2">
+                                <div className="text-xs font-semibold text-muted-foreground">任务参数</div>
+                                <PresetParamsEditor preset={preset} onChange={setPreset} />
+                            </div>
+
+                            {isScene ? (
+                                <Alert
+                                    type="info"
+                                    showIcon
+                                    title={`预计输出 ${inputs.length} × ${expectedPerInput} = ${expectedTotal} 张，预览 ${previewCount} 张`}
+                                    description={`每张图调用一次生图接口（最多 ${AI_CONCURRENCY} 个同时进行，失败不自动重试），会消耗相应额度。当前为 AI 重绘模式：接口会重绘整张图，商品可能被改动，请逐张人工复核。`}
+                                />
+                            ) : null}
+                        </div>
+
+                        <div className="shrink-0 border-t border-border/80 bg-card/95 px-4 py-3 backdrop-blur-sm">
+                            <Button type="primary" size="large" block icon={<Play className="size-4" />} loading={phase === "previewing"} disabled={busy} onClick={() => void startPreview()}>
+                                {variants.length ? "重新预览前两张" : "预览前两张"}
                             </Button>
-                            {inputs.length ? (
-                                <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => (inputs.forEach((input) => URL.revokeObjectURL(input.url)), setInputs([]), resetResults())} />
+                        </div>
+                    </section>
+                ) : null}
+
+                <section className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-xl border border-border/80 bg-card p-4 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+                        <div className="flex items-center gap-2">
+                            <h2 className="text-sm font-semibold">处理结果</h2>
+                            {variants.length ? (
+                                <span className="text-xs text-muted-foreground">
+                                    {totals.done} / {totals.total} 成功{totals.failed ? `，${totals.failed} 失败` : ""}
+                                </span>
+                            ) : null}
+                        </div>
+                        <Space wrap size={6}>
+                            {busy ? (
+                                <Button size="small" danger icon={<Square className="size-3.5" />} onClick={cancel}>
+                                    取消
+                                </Button>
+                            ) : null}
+                            {phase === "awaitingConfirm" ? (
+                                <Button size="small" type="primary" icon={<CheckCircle2 className="size-4" />} disabled={stale} onClick={() => void confirmBatch()}>
+                                    确认并批量生成剩余 {variants.filter((variant) => !variant.preview).length} 张
+                                </Button>
+                            ) : null}
+                            {totals.failed && !busy ? (
+                                <Button size="small" icon={<RefreshCw className="size-3.5" />} onClick={() => void retryFailed()}>
+                                    重试失败项
+                                </Button>
+                            ) : null}
+                            {totals.done && !busy ? (
+                                <>
+                                    <Button size="small" icon={<Download className="size-3.5" />} onClick={() => void downloadZip()}>
+                                        全部 ZIP
+                                    </Button>
+                                    <Button size="small" type="primary" icon={<LayoutGrid className="size-3.5" />} onClick={() => setCanvasOpen(true)}>
+                                        放入画布
+                                    </Button>
+                                </>
                             ) : null}
                         </Space>
                     </div>
-                    <input ref={inputFileRef} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(event) => (addInputs(event.target.files), (event.target.value = ""))} />
-                    <input ref={folderRef} type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={(event) => (addInputs(event.target.files), (event.target.value = ""))} />
-                    <div className="thin-scrollbar grid max-h-64 grid-cols-4 gap-2 overflow-y-auto">
-                        {inputs.map((input, index) => (
-                            <div key={input.id} className="group relative aspect-square overflow-hidden rounded-md border border-stone-200 dark:border-stone-800" title={input.file.name}>
-                                <img src={input.url} alt={input.file.name} className="size-full object-contain" />
-                                <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 text-[10px] text-white">{input.file.name}</span>
-                                <span className="absolute left-1 top-1 rounded bg-black/55 px-1 text-[10px] text-white">{index + 1}</span>
-                                {!busy ? (
-                                    <div className="absolute right-1 top-1 hidden gap-0.5 group-hover:flex">
-                                        {!isSku ? (
-                                            <>
-                                                <button type="button" className="rounded bg-black/60 px-1 text-[10px] text-white" onClick={() => moveInput(index, -1)}>
-                                                    ←
-                                                </button>
-                                                <button type="button" className="rounded bg-black/60 px-1 text-[10px] text-white" onClick={() => moveInput(index, 1)}>
-                                                    →
-                                                </button>
-                                            </>
-                                        ) : null}
-                                        <button type="button" className="rounded bg-black/60 p-0.5 text-white" onClick={() => removeInput(input.id)} aria-label="移除">
-                                            <X className="size-3" />
-                                        </button>
-                                    </div>
-                                ) : null}
-                            </div>
-                        ))}
-                    </div>
-                    {!inputs.length ? <div className="text-sm text-stone-400">支持拖拽图片到此处上传，或选择 PNG / JPG / WebP。{isSku ? "SKU 任务需把图片命名为 1.png、2.jpg …" : ""}</div> : null}
-                </div>
+                    {variants.length ? <Progress percent={Math.round(((totals.done + totals.failed) / Math.max(1, totals.total)) * 100)} size="small" status={totals.failed ? "exception" : undefined} /> : null}
+                    {stale ? <Alert type="warning" showIcon title="参数或素材已修改，旧预览可能失效，请重新预览确认后再批量生成。" /> : null}
 
-                {isSku || isScene ? (
-                    <div
-                        {...dropProps("ref")}
-                        className={`space-y-2 rounded-lg border p-2 transition ${dragTarget === "ref" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed border-stone-200 dark:border-stone-800"}`}
-                    >
-                        <div className="flex items-center justify-between">
-                            <span className="text-base font-semibold">
-                                参考图 · {preset.referenceImageRole}
-                                {preset.referenceImageRequired ? <span className="text-red-500"> *</span> : null}
-                            </span>
-                            <Button size="small" icon={<ImagePlus className="size-3.5" />} disabled={busy} onClick={() => (isSku ? templateRef : sceneRef).current?.click()}>
-                                上传
-                            </Button>
-                        </div>
-                        <input ref={templateRef} type="file" accept={IMAGE_ACCEPT} hidden onChange={(event) => (setTemplate(event.target.files?.[0] || null), (event.target.value = ""))} />
-                        <input ref={sceneRef} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(event) => (setSceneRefs((value) => [...value, ...Array.from(event.target.files || [])]), (event.target.value = ""))} />
-                        <div className="flex flex-wrap gap-2">
-                            {(isSku ? (template ? [template] : []) : sceneRefs).map((file, index) => (
-                                <div key={`${file.name}-${index}`} className="group relative size-20 overflow-hidden rounded-md border border-stone-200 dark:border-stone-800">
-                                    <FilePreview file={file} />
-                                    <button type="button" className="absolute right-1 top-1 hidden rounded bg-black/60 p-0.5 text-white group-hover:block" onClick={() => (isSku ? setTemplate(null) : setSceneRefs((value) => value.filter((_, i) => i !== index)))}>
-                                        <X className="size-3" />
-                                    </button>
-                                </div>
-                            ))}
-                            {!(isSku ? template : sceneRefs.length) ? <div className="text-xs text-stone-400">支持点击上传或直接拖拽图片到此处</div> : null}
-                        </div>
-                    </div>
-                ) : null}
+                    {isSku && inputs.length ? <SkuMappingTable mapping={mapping} inputs={inputs} names={names} onNamesChange={setNames} skuOverrides={skuOverrides} onOverride={setSkuOverrides} disabled={busy} /> : null}
+                    {isDimension && inputs.length ? <DimensionTable preset={preset} inputs={inputs} values={dimensionValues} onChange={setDimensionValues} offsets={dimensionOffsets} onOffsets={setDimensionOffsets} disabled={busy} /> : null}
 
-                {isSku || isDimension ? (
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                            <span className="text-base font-semibold">
-                                参考文件
-                                {preset.referenceFileRequired ? <span className="text-red-500"> *</span> : null}
-                            </span>
-                            <Space size={4}>
-                                <Select size="small" value={encoding} onChange={setEncoding} options={[{ value: "utf-8", label: "UTF-8" }, { value: "gbk", label: "GBK" }]} className="w-24" />
-                                <Button size="small" icon={<FileText className="size-3.5" />} disabled={busy} onClick={() => refFileRef.current?.click()}>
-                                    上传
-                                </Button>
-                            </Space>
-                        </div>
-                        <input ref={refFileRef} type="file" accept=".txt,.csv,text/plain,text/csv" hidden onChange={async (event) => {
-                            const file = event.target.files?.[0];
-                            event.target.value = "";
-                            if (file) setRefFile({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-                        }} />
-                        <div className="text-sm text-stone-500">{preset.referenceFileRole}</div>
-                        {refFile ? (
-                            <div className="flex items-center justify-between rounded-md bg-black/5 px-2 py-1 text-sm dark:bg-white/10">
-                                <span className="truncate">
-                                    {refFile.name}
-                                    {isSku ? ` · ${names.length} 个有效名称` : ""}
-                                </span>
-                                <Button size="small" type="text" icon={<X className="size-3.5" />} onClick={() => setRefFile(null)} />
-                            </div>
-                        ) : null}
-                        {refError ? <Alert type="error" showIcon title={refError} /> : null}
-                    </div>
-                ) : null}
-
-                <div className="space-y-2">
-                    <div className="text-base font-semibold">任务参数</div>
-                    <PresetParamsEditor preset={preset} onChange={setPreset} />
-                </div>
-
-                {isScene ? (
-                    <Alert
-                        type="info"
-                        showIcon
-                        title={`预计输出 ${inputs.length} × ${expectedPerInput} = ${expectedTotal} 张，预览 ${previewCount} 张`}
-                        description={`每张图调用一次生图接口（最多 ${AI_CONCURRENCY} 个同时进行，失败不自动重试），会消耗相应额度。当前为 AI 重绘模式：接口会重绘整张图，商品可能被改动，请逐张人工复核。`}
-                    />
-                ) : null}
-
-                <div className="mt-auto space-y-2 pt-2">
-                    <Button type="primary" size="large" block icon={<Play className="size-4" />} loading={phase === "previewing"} disabled={busy} onClick={() => void startPreview()}>
-                        {variants.length ? "重新预览前两张" : "预览前两张"}
-                    </Button>
-                </div>
-            </section>
-
-            <section className="thin-scrollbar flex flex-col gap-4 rounded-lg border border-stone-200 bg-card p-4 shadow-sm dark:border-stone-800 lg:min-h-0 lg:overflow-y-auto">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                        <h2 className="text-xl font-semibold">结果</h2>
-                        <Tag className="m-0">{totals.failed && phase === "done" ? "部分失败" : PHASE_TEXT[phase]}</Tag>
-                        {variants.length ? (
-                            <span className="text-sm text-stone-500">
-                                {totals.done} / {totals.total} 成功{totals.failed ? `，${totals.failed} 失败` : ""}
-                            </span>
-                        ) : null}
-                    </div>
-                    <Space wrap size={4}>
-                        {busy ? (
-                            <Button danger icon={<Square className="size-3.5" />} onClick={cancel}>
-                                取消
-                            </Button>
-                        ) : null}
-                        {phase === "awaitingConfirm" ? (
-                            <Button type="primary" icon={<CheckCircle2 className="size-4" />} disabled={stale} onClick={() => void confirmBatch()}>
-                                确认并批量生成剩余 {variants.filter((variant) => !variant.preview).length} 张
-                            </Button>
-                        ) : null}
-                        {totals.failed && !busy ? (
-                            <Button icon={<RefreshCw className="size-3.5" />} onClick={() => void retryFailed()}>
-                                重试失败项
-                            </Button>
-                        ) : null}
-                        {totals.done && !busy ? (
-                            <>
-                                <Button icon={<Download className="size-3.5" />} onClick={() => void downloadZip()}>
-                                    全部 ZIP
-                                </Button>
-                                <Button icon={<LayoutGrid className="size-3.5" />} onClick={() => setCanvasOpen(true)}>
-                                    放入画布
-                                </Button>
-                            </>
-                        ) : null}
-                    </Space>
-                </div>
-                {variants.length ? <Progress percent={Math.round(((totals.done + totals.failed) / Math.max(1, totals.total)) * 100)} size="small" status={totals.failed ? "exception" : undefined} /> : null}
-                {stale ? <Alert type="warning" showIcon title="参数或素材已修改，旧预览可能失效，请重新预览确认后再批量生成。" /> : null}
-
-                {isSku && inputs.length ? <SkuMappingTable mapping={mapping} inputs={inputs} names={names} onNamesChange={setNames} skuOverrides={skuOverrides} onOverride={setSkuOverrides} disabled={busy} /> : null}
-                {isDimension && inputs.length ? <DimensionTable preset={preset} inputs={inputs} values={dimensionValues} onChange={setDimensionValues} offsets={dimensionOffsets} onOffsets={setDimensionOffsets} disabled={busy} /> : null}
-
-                {variants.length ? (
-                    <div className="space-y-4">
-                        {inputs.map((input) => {
-                            const group = variants.filter((variant) => variant.inputId === input.id);
-                            if (!group.length) return null;
-                            return (
-                                <div key={input.id} className="rounded-lg border border-stone-200 p-3 dark:border-stone-800">
-                                    <div className="mb-2 flex items-center justify-between gap-2">
-                                        <div className="flex min-w-0 items-center gap-2">
-                                            <img src={input.url} alt="" className="size-8 rounded object-contain" />
-                                            <span className="truncate text-sm font-medium">{input.file.name}</span>
-                                            {previewInputIds.has(input.id) ? <Tag className="m-0" color="blue">预览</Tag> : null}
+                    {variants.length ? (
+                        <div className="space-y-4">
+                            {inputs.map((input) => {
+                                const group = variants.filter((variant) => variant.inputId === input.id);
+                                if (!group.length) return null;
+                                return (
+                                    <div key={input.id} className="rounded-xl border border-border/80 bg-muted/15 p-3">
+                                        <div className="mb-2.5 flex items-center justify-between gap-2">
+                                            <div className="flex min-w-0 items-center gap-2">
+                                                <img src={input.url} alt="" className="size-8 rounded-md border border-border bg-card object-contain" />
+                                                <span className="truncate text-sm font-medium">{input.file.name}</span>
+                                                {previewInputIds.has(input.id) ? <Tag className="m-0" color="blue">预览</Tag> : null}
+                                            </div>
+                                            <Button size="small" type="text" icon={<Download className="size-3.5" />} disabled={!group.some((variant) => variant.status === "success")} onClick={() => void downloadZip(input.id)}>
+                                                本组 ZIP
+                                            </Button>
                                         </div>
-                                        <Button size="small" type="text" icon={<Download className="size-3.5" />} disabled={!group.some((variant) => variant.status === "success")} onClick={() => void downloadZip(input.id)}>
-                                            本组 ZIP
-                                        </Button>
+                                        <div className={`grid gap-3 ${sidebarOpen ? "sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" : "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"}`}>
+                                            {group.map((variant) => (
+                                                <VariantCard key={variant.id} variant={variant} busy={busy} onRetry={() => void retry(variant)} onDownload={() => downloadOne(variant)} />
+                                            ))}
+                                        </div>
                                     </div>
-                                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                                        {group.map((variant) => (
-                                            <VariantCard key={variant.id} variant={variant} busy={busy} onRetry={() => void retry(variant)} onDownload={() => downloadOne(variant)} />
-                                        ))}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                ) : !inputs.length ? (
-                    <Empty description="导入原始图片后在这里查看对应表和结果" className="py-16" />
-                ) : null}
-            </section>
+                                );
+                            })}
+                        </div>
+                    ) : !inputs.length ? (
+                        <Empty description="导入原始图片后在这里查看对应表和结果" className="my-auto py-16" />
+                    ) : null}
+                </section>
+            </main>
 
             <Modal title="放入画布" open={canvasOpen} onCancel={() => setCanvasOpen(false)} onOk={() => void placeOnCanvas()} confirmLoading={placing} okText="放入">
                 <div className="space-y-2">
-                    <div className="text-sm text-stone-500">每张原图一个分组：原图 + 全部成品，放在所选画布现有内容的右侧。</div>
+                    <div className="text-xs text-muted-foreground">每张原图一个分组：原图 + 全部成品，放在所选画布现有内容的右侧。</div>
                     <Select value={canvasTarget} onChange={setCanvasTarget} className="w-full" options={[{ value: "new", label: "新建画布" }, ...projects.map((project) => ({ value: project.id, label: project.title }))]} />
                 </div>
             </Modal>
-        </main>
+        </div>
     );
 }
 
@@ -588,7 +614,7 @@ function FilePreview({ file }: { file: File }) {
 
 function VariantCard({ variant, busy, onRetry, onDownload }: { variant: OutputVariant; busy: boolean; onRetry: () => void; onDownload: () => void }) {
     return (
-        <div className="overflow-hidden rounded-md border border-stone-200 dark:border-stone-800">
+        <div className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-2xs">
             <div className="flex aspect-square items-center justify-center bg-black/[0.03] dark:bg-white/[0.04]">
                 {variant.status === "success" && variant.url ? (
                     <Image src={variant.url} alt={variant.fileName} className="!size-full object-contain" rootClassName="!size-full" />

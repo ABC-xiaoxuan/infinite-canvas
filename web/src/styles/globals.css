@@ -295,6 +295,50 @@
         opacity: 1;
     }
 
+    /* Apple HIG 玻璃遮罩与卡片微交互 */
+    .apple-card {
+        transition:
+            transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+            box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+            border-color 0.2s ease,
+            background-color 0.2s ease;
+    }
+
+    .apple-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.14);
+    }
+
+    .dark .apple-card:hover {
+        box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.55);
+    }
+
+    .ant-modal-mask,
+    .ant-drawer-mask {
+        backdrop-filter: blur(8px) saturate(135%);
+        -webkit-backdrop-filter: blur(8px) saturate(135%);
+    }
+
+    .ant-modal .ant-modal-content {
+        box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(60, 60, 67, 0.08);
+    }
+
+    .dark .ant-modal .ant-modal-content {
+        box-shadow: 0 28px 72px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.09);
+    }
+
+    .ant-dropdown .ant-dropdown-menu,
+    .ant-select-dropdown {
+        backdrop-filter: blur(20px) saturate(160%);
+        -webkit-backdrop-filter: blur(20px) saturate(160%);
+        box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(60, 60, 67, 0.08);
+    }
+
+    .dark .ant-dropdown .ant-dropdown-menu,
+    .dark .ant-select-dropdown {
+        box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.09);
+    }
+
     .canvas-control-select.ant-select .ant-select-selector,
     .canvas-control-number.ant-input-number {
         border-color: rgba(120, 113, 108, 0.32) !important;

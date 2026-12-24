@@ -10,6 +10,9 @@ import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 
+const PRIMARY_NAV_SLUGS = new Set<NavigationToolSlug>(["canvas", "ecom", "batch", "image", "video"]);
+const LIBRARY_NAV_SLUGS = new Set<NavigationToolSlug>(["prompts", "assets"]);
+
 export function AppTopNav() {
     const { t } = useTranslation();
     const { pathname } = useLocation();
@@ -17,6 +20,8 @@ export function AppTopNav() {
     const hideHeader = /^\/canvas\/[^/]+/.test(pathname);
     const slug = pathname.split("/").filter(Boolean)[0];
     const activeToolSlug = navigationTools.some((tool) => tool.slug === slug) ? (slug as NavigationToolSlug) : undefined;
+    const primaryNavTools = navigationTools.filter((tool) => PRIMARY_NAV_SLUGS.has(tool.slug));
+    const libraryNavTools = navigationTools.filter((tool) => LIBRARY_NAV_SLUGS.has(tool.slug));
 
     return (
         <>
@@ -47,8 +52,8 @@ export function AppTopNav() {
                                 <Menu className="size-5" />
                             </button>
 
-                            <nav className="hide-scrollbar ml-6 hidden h-14 min-w-0 items-center gap-5 overflow-x-auto md:flex lg:gap-6">
-                                {navigationTools.map((tool) => {
+                            <nav className="hide-scrollbar ml-6 hidden h-14 min-w-0 items-center gap-1 overflow-x-auto md:flex">
+                                {primaryNavTools.map((tool) => {
                                     const Icon = tool.icon;
                                     const active = tool.slug === activeToolSlug;
                                     return (
@@ -56,13 +61,35 @@ export function AppTopNav() {
                                             key={tool.slug}
                                             to={`/${tool.slug}`}
                                             className={cn(
-                                                "relative flex h-14 shrink-0 items-center gap-2 text-[13.5px] leading-6 transition after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full",
+                                                "relative flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[13.5px] leading-none transition",
                                                 active
-                                                    ? "font-semibold !text-foreground after:bg-primary"
-                                                    : "!text-muted-foreground after:bg-transparent hover:!text-foreground",
+                                                    ? "bg-secondary font-semibold !text-foreground shadow-2xs"
+                                                    : "!text-muted-foreground hover:bg-accent hover:!text-foreground",
                                             )}
                                         >
-                                            <Icon className="size-4" />
+                                            <Icon className={cn("size-4", active && "text-primary")} />
+                                            <span className="truncate">{t(`navigation.${tool.slug}`)}</span>
+                                        </Link>
+                                    );
+                                })}
+
+                                <span className="mx-1.5 h-4 w-px shrink-0 bg-border" />
+
+                                {libraryNavTools.map((tool) => {
+                                    const Icon = tool.icon;
+                                    const active = tool.slug === activeToolSlug;
+                                    return (
+                                        <Link
+                                            key={tool.slug}
+                                            to={`/${tool.slug}`}
+                                            className={cn(
+                                                "relative flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13.5px] leading-none transition",
+                                                active
+                                                    ? "bg-secondary font-semibold !text-foreground shadow-2xs"
+                                                    : "!text-muted-foreground hover:bg-accent hover:!text-foreground",
+                                            )}
+                                        >
+                                            <Icon className={cn("size-4", active && "text-primary")} />
                                             <span className="truncate">{t(`navigation.${tool.slug}`)}</span>
                                         </Link>
                                     );
