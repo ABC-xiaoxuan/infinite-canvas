@@ -5,6 +5,7 @@ import { AuthGate } from "@/components/layout/auth-gate";
 import UserLayout from "@/layouts/user-layout";
 import AssetsPage from "@/pages/assets";
 import BatchPage from "@/pages/batch";
+import EcomSuitePage from "@/pages/ecom";
 import LoginPage from "@/pages/auth/login";
 import CanvasPage from "@/pages/canvas";
 import CanvasProjectPage from "@/pages/canvas/project";
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
             { path: "/image", element: <ImagePage /> },
             { path: "/video", element: <VideoPage /> },
             { path: "/batch", element: <BatchPage /> },
+            { path: "/ecom", element: <EcomSuitePage /> },
             { path: "/assets", element: <AssetsPage /> },
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },

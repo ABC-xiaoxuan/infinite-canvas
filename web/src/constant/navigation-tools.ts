@@ -1,4 +1,4 @@
-import { FileText, ImagePlus, Images, Layers, Maximize2, Settings2, Video } from "lucide-react";
+import { FileText, ImagePlus, Images, Layers, Maximize2, Settings2, ShoppingBag, Video } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -16,6 +16,10 @@ export const navigationTools = [
     {
         slug: "batch",
         icon: Layers,
+    },
+    {
+        slug: "ecom",
+        icon: ShoppingBag,
     },
     {
         slug: "prompts",

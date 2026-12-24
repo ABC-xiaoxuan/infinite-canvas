@@ -323,6 +323,7 @@ export default {
         image: "生图工作台",
         video: "视频创作台",
         batch: "多图到多图",
+        ecom: "商品套图",
         prompts: "提示词库",
         assets: "我的资产",
         config: "配置",

@@ -11,6 +11,7 @@ import { assetRoutes } from "./routes/assets";
 import { authRoutes } from "./routes/auth";
 import { canvasRoutes } from "./routes/canvas";
 import { configRoutes } from "./routes/config";
+import { ecomRoutes } from "./routes/ecom";
 import { fileRoutes } from "./routes/files";
 import { logRoutes } from "./routes/logs";
 
@@ -29,6 +30,7 @@ app.route("/api/logs", logRoutes);
 app.route("/api/assets", assetRoutes);
 app.route("/api/files", fileRoutes);
 app.route("/api/ai", aiRoutes);
+app.route("/api/ecom", ecomRoutes);
 app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin", adminRoutes);
 

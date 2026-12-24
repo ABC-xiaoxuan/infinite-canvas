@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { App, Alert, Button, Empty, Image, Input, InputNumber, Modal, Progress, Select, Space, Table, Tag, Tooltip } from "antd";
 import { CheckCircle2, Copy, Download, FileText, FolderOpen, ImagePlus, LayoutGrid, Play, RefreshCw, Save, Square, Trash2, Upload, X } from "lucide-react";
@@ -60,6 +60,7 @@ export default function BatchPage() {
     const [canvasOpen, setCanvasOpen] = useState(false);
     const [canvasTarget, setCanvasTarget] = useState<string>("new");
     const [placing, setPlacing] = useState(false);
+    const [dragTarget, setDragTarget] = useState<"inputs" | "ref" | null>(null);
     const controllerRef = useRef<AbortController | null>(null);
     const inputFileRef = useRef<HTMLInputElement>(null);
     const folderRef = useRef<HTMLInputElement>(null);
@@ -122,11 +123,33 @@ export default function BatchPage() {
         setStale(false);
     };
 
-    const addInputs = (files: FileList | null) => {
-        const list = Array.from(files || []).filter((file) => /\.(png|jpe?g|webp)$/i.test(file.name));
+    const addInputs = (files: FileList | File[] | null) => {
+        const list = Array.from(files || []).filter((file) => file.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name));
         if (!list.length) return;
         setInputs((value) => sortInputs([...value, ...list.map(toInputAsset)]));
     };
+
+    const dropProps = (target: "inputs" | "ref") => ({
+        onDragOver: (e: DragEvent) => {
+            if (busy) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            if (dragTarget !== target) setDragTarget(target);
+        },
+        onDragLeave: (e: DragEvent) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragTarget((prev) => (prev === target ? null : prev));
+        },
+        onDrop: (e: DragEvent) => {
+            e.preventDefault();
+            setDragTarget(null);
+            if (busy) return;
+            const list = Array.from(e.dataTransfer.files || []).filter((file) => file.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name));
+            if (!list.length) return;
+            if (target === "inputs") addInputs(list);
+            else if (isSku) setTemplate(list[0]);
+            else setSceneRefs((value) => [...value, ...list]);
+        },
+    });
 
     const removeInput = (id: string) => {
         setInputs((value) => value.filter((input) => (input.id === id ? (URL.revokeObjectURL(input.url), false) : true)));
@@ -334,7 +357,10 @@ export default function BatchPage() {
                     </Space>
                 </div>
 
-                <div className="space-y-2">
+                <div
+                    {...dropProps("inputs")}
+                    className={`space-y-2 rounded-lg border p-2 transition ${dragTarget === "inputs" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed border-stone-200 dark:border-stone-800"}`}
+                >
                     <div className="flex items-center justify-between">
                         <span className="text-base font-semibold">原始图片（{inputs.length}）</span>
                         <Space size={4}>
@@ -377,11 +403,14 @@ export default function BatchPage() {
                             </div>
                         ))}
                     </div>
-                    {!inputs.length ? <div className="text-sm text-stone-400">支持 PNG / JPG / WebP；浏览器不支持文件夹时请用多选文件。{isSku ? "SKU 任务需把图片命名为 1.png、2.jpg …" : ""}</div> : null}
+                    {!inputs.length ? <div className="text-sm text-stone-400">支持拖拽图片到此处上传，或选择 PNG / JPG / WebP。{isSku ? "SKU 任务需把图片命名为 1.png、2.jpg …" : ""}</div> : null}
                 </div>
 
                 {isSku || isScene ? (
-                    <div className="space-y-2">
+                    <div
+                        {...dropProps("ref")}
+                        className={`space-y-2 rounded-lg border p-2 transition ${dragTarget === "ref" ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-dashed border-stone-200 dark:border-stone-800"}`}
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-base font-semibold">
                                 参考图 · {preset.referenceImageRole}
@@ -402,6 +431,7 @@ export default function BatchPage() {
                                     </button>
                                 </div>
                             ))}
+                            {!(isSku ? template : sceneRefs.length) ? <div className="text-xs text-stone-400">支持点击上传或直接拖拽图片到此处</div> : null}
                         </div>
                     </div>
                 ) : null}

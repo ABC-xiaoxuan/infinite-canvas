@@ -14,6 +14,7 @@ WORKDIR /app/server
 ENV NODE_ENV=production
 COPY --from=server-build /app/server/node_modules ./node_modules
 COPY --from=server-build /app/server/dist ./dist
+COPY --from=server-build /app/server/assets ./assets
 
 ENV DATA_DIR=/app/data
 VOLUME /app/data
