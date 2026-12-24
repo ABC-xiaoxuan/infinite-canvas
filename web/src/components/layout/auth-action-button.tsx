@@ -35,11 +35,10 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
         return (
             <button
                 type="button"
-                style={style}
                 onClick={() => navigate(loginUrl)}
                 className={cn(
-                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs transition hover:brightness-110 active:scale-[0.98]",
-                    variant === "canvas" && "border border-primary/25 bg-primary/90 text-white hover:bg-primary",
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-black/10 bg-[#1d1d1f] px-3.5 text-xs font-medium text-white shadow-xs transition hover:bg-black active:scale-[0.98] dark:border-white/15 dark:bg-[#1d1d1f] dark:text-[#f5f5f7] dark:hover:bg-[#2c2c2e]",
+                    variant === "canvas" && "backdrop-blur-md",
                     className,
                 )}
             >
