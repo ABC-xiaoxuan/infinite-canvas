@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'user',
     disabled INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    expires_at TEXT,
+    last_login_at TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -76,10 +79,17 @@ CREATE INDEX IF NOT EXISTS idx_files_user ON files(user_id);
 `);
 
 // Migration for pre-existing databases: add columns/tables created later than the initial schema.
-try {
-    db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0");
-} catch {
-    // Column already exists.
+for (const sql of [
+    "ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN expires_at TEXT",
+    "ALTER TABLE users ADD COLUMN last_login_at TEXT",
+]) {
+    try {
+        db.exec(sql);
+    } catch {
+        // Column already exists.
+    }
 }
 db.exec(`CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,

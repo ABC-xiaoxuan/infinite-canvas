@@ -1,4 +1,4 @@
-import { ArrowRight, Clock, ImagePlus, Layers, Maximize2, Plus, ShoppingBag, Sparkles, Video } from "lucide-react";
+import { ArrowRight, Clock, ImagePlus, Layers, Maximize2, Plus, ShieldCheck, ShoppingBag, Sparkles, Video } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { App, Button, Image, Tag } from "antd";
 import { useNavigate } from "react-router-dom";
@@ -137,6 +137,11 @@ export default function IndexPage() {
                             <Button size="large" icon={<ShoppingBag className="size-4" />} onClick={() => navigate("/ecom")}>
                                 制作商品套图
                             </Button>
+                            {user?.role === "admin" ? (
+                                <Button size="large" icon={<ShieldCheck className="size-4" />} onClick={() => navigate("/admin")}>
+                                    账号管理
+                                </Button>
+                            ) : null}
                         </div>
                     </div>
                 </section>

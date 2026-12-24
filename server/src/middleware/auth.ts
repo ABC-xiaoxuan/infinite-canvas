@@ -8,14 +8,20 @@ export const SESSION_COOKIE = "canvas_session";
 
 export type AuthUser = { id: string; username: string; role: string };
 
+export function isUserExpired(expiresAt: string | null | undefined, nowIso = new Date().toISOString()): boolean {
+    return Boolean(expiresAt && expiresAt <= nowIso);
+}
+
 export function sessionUser(token: string | undefined): AuthUser | null {
     if (!token) return null;
+    const nowIso = new Date().toISOString();
     const row = db
         .prepare(
             `SELECT u.id, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0`,
+             WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0
+               AND (u.expires_at IS NULL OR u.expires_at > ?)`,
         )
-        .get(hashToken(token), new Date().toISOString()) as AuthUser | undefined;
+        .get(hashToken(token), nowIso, nowIso) as AuthUser | undefined;
     return row || null;
 }
 

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { readdirSync, rmdirSync, statSync, unlinkSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -6,58 +7,316 @@ import { Hono } from "hono";
 import { db } from "../db";
 import { listBackups, runBackup } from "../lib/backup";
 import { hashPassword } from "../lib/hash";
-import { audit, deleteSetting, getSetting, setSetting, userFileQuota } from "../lib/store";
-import type { AuthUser } from "../middleware/auth";
+import { audit, deleteSetting, getSetting, setSetting } from "../lib/store";
+import { isUserExpired, type AuthUser } from "../middleware/auth";
 
 export const adminRoutes = new Hono<{ Variables: { user: AuthUser } }>();
 
-type UserRow = { id: string; username: string; role: string; disabled: number; created_at: string };
+type UserRow = {
+    id: string;
+    username: string;
+    role: string;
+    disabled: number;
+    note: string;
+    expires_at: string | null;
+    last_login_at: string | null;
+    created_at: string;
+};
+
+const USERNAME_RE = /^[a-zA-Z0-9_-]{2,32}$/;
+const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+
+function generateRandomPassword(length = 12): string {
+    let out = "";
+    for (let i = 0; i < length; i += 1) {
+        out += PASSWORD_ALPHABET[randomInt(0, PASSWORD_ALPHABET.length)];
+    }
+    return out;
+}
+
+function normalizeNote(note: unknown): string {
+    if (typeof note !== "string") return "";
+    return note.trim().slice(0, 200);
+}
+
+function parseExpiresAt(raw: unknown): { ok: true; value: string | null } | { ok: false } {
+    if (raw === undefined || raw === null || raw === "") return { ok: true, value: null };
+    if (typeof raw !== "string") return { ok: false };
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return { ok: false };
+    return { ok: true, value: date.toISOString() };
+}
+
+function activeAdminCount(nowIso = new Date().toISOString()): number {
+    return (
+        db
+            .prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0 AND (expires_at IS NULL OR expires_at > ?)")
+            .get(nowIso) as { n: number }
+    ).n;
+}
 
 function userCount() {
     return (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
 }
 
+function copyAdminConfigToUser(adminId: string, targetUserId: string): boolean {
+    const row = db.prepare("SELECT data FROM configs WHERE user_id = ?").get(adminId) as { data: string } | undefined;
+    if (!row) return false;
+    const now = new Date().toISOString();
+    db.prepare(
+        `INSERT INTO configs (user_id, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+    ).run(targetUserId, row.data, now);
+    return true;
+}
+
 adminRoutes.get("/users", (c) => {
-    const rows = db.prepare("SELECT id, username, role, disabled, created_at FROM users ORDER BY created_at ASC").all() as UserRow[];
+    const nowIso = new Date().toISOString();
+    const rows = db
+        .prepare("SELECT id, username, role, disabled, note, expires_at, last_login_at, created_at FROM users ORDER BY created_at ASC")
+        .all() as UserRow[];
     const counts = db.prepare("SELECT user_id, COUNT(*) AS projects FROM canvas_projects WHERE deleted_at IS NULL GROUP BY user_id").all() as Array<{ user_id: string; projects: number }>;
+    const configRows = db.prepare("SELECT user_id FROM configs").all() as Array<{ user_id: string }>;
     const projectMap = new Map(counts.map((row) => [row.user_id, row.projects]));
+    const configSet = new Set(configRows.map((row) => row.user_id));
     const users = rows.map((row) => ({
         id: row.id,
         username: row.username,
         role: row.role,
         disabled: Boolean(row.disabled),
+        note: row.note || "",
+        expiresAt: row.expires_at,
+        expired: isUserExpired(row.expires_at, nowIso),
+        lastLoginAt: row.last_login_at,
         createdAt: row.created_at,
         projects: projectMap.get(row.id) || 0,
+        hasConfig: configSet.has(row.id),
     }));
     return c.json({ ok: true, data: { users } });
 });
 
 adminRoutes.post("/users", async (c) => {
-    const body = await c.req.json<{ username?: string; password?: string; role?: string }>();
+    const body = await c.req.json<{ username?: string; password?: string; role?: string; note?: string; expiresAt?: string | null; copyConfig?: boolean }>();
     const username = body.username?.trim() || "";
     const password = body.password || "";
-    if (!/^[a-zA-Z0-9_-]{2,32}$/.test(username)) return c.json({ ok: false, error: "invalid-username" }, 400);
+    if (!USERNAME_RE.test(username)) return c.json({ ok: false, error: "invalid-username" }, 400);
     if (password.length < 6) return c.json({ ok: false, error: "invalid-password" }, 400);
+    const parsedExpiry = parseExpiresAt(body.expiresAt);
+    if (!parsedExpiry.ok) return c.json({ ok: false, error: "invalid-expires-at" }, 400);
     const role = body.role === "admin" ? "admin" : "user";
+    const note = normalizeNote(body.note);
     if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) return c.json({ ok: false, error: "username-taken" }, 409);
-    db.prepare("INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)").run(
-        crypto.randomUUID(),
+    const admin = c.get("user") as AuthUser;
+    const newId = crypto.randomUUID();
+    db.prepare("INSERT INTO users (id, username, password_hash, role, note, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        newId,
         username,
         hashPassword(password),
         role,
+        note,
+        parsedExpiry.value,
         new Date().toISOString(),
     );
-    audit((c.get("user") as AuthUser).username, "admin_create_user", username, `role:${role}`);
-    return c.json({ ok: true, data: {} }, 201);
+    const configCopied = body.copyConfig !== false ? copyAdminConfigToUser(admin.id, newId) : false;
+    audit(
+        admin.username,
+        "admin_create_user",
+        username,
+        `role:${role};configCopied:${configCopied}${parsedExpiry.value ? `;expires:${parsedExpiry.value}` : ""}`,
+    );
+    return c.json({ ok: true, data: { id: newId, username, role, note, expiresAt: parsedExpiry.value, configCopied } }, 201);
+});
+
+adminRoutes.post("/users/batch", async (c) => {
+    const body = await c.req.json<{
+        items?: Array<{ username?: string; password?: string; note?: string }>;
+        role?: string;
+        copyConfig?: boolean;
+        expiresAt?: string | null;
+    }>();
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    if (rawItems.length < 1 || rawItems.length > 100) {
+        return c.json({ ok: false, error: "invalid-batch-size" }, 400);
+    }
+    const parsedExpiry = parseExpiresAt(body.expiresAt);
+    if (!parsedExpiry.ok) return c.json({ ok: false, error: "invalid-expires-at" }, 400);
+    const role = body.role === "admin" ? "admin" : "user";
+    const shouldCopyConfig = body.copyConfig !== false;
+
+    const prepared: Array<{ username: string; password: string; note: string }> = [];
+    const seen = new Set<string>();
+    const invalidUsernames: string[] = [];
+    const duplicateUsernames: string[] = [];
+
+    for (const item of rawItems) {
+        const username = (item.username || "").trim();
+        if (!USERNAME_RE.test(username)) {
+            invalidUsernames.push(username || "(空)");
+            continue;
+        }
+        if (seen.has(username)) {
+            duplicateUsernames.push(username);
+            continue;
+        }
+        seen.add(username);
+        const password = item.password?.trim() || generateRandomPassword(12);
+        if (password.length < 6) {
+            return c.json({ ok: false, error: "invalid-password" }, 400);
+        }
+        prepared.push({ username, password, note: normalizeNote(item.note) });
+    }
+
+    if (invalidUsernames.length) {
+        return c.json({ ok: false, error: `invalid-username:${invalidUsernames.slice(0, 5).join(",")}` }, 400);
+    }
+    if (duplicateUsernames.length) {
+        return c.json({ ok: false, error: `duplicate-username:${duplicateUsernames.slice(0, 5).join(",")}` }, 400);
+    }
+
+    const existingStmt = db.prepare("SELECT username FROM users WHERE username = ?");
+    const taken = prepared.filter((item) => existingStmt.get(item.username)).map((item) => item.username);
+    if (taken.length) {
+        return c.json({ ok: false, error: `username-taken:${taken.slice(0, 5).join(",")}` }, 409);
+    }
+
+    const admin = c.get("user") as AuthUser;
+    const adminConfigRow = shouldCopyConfig
+        ? (db.prepare("SELECT data FROM configs WHERE user_id = ?").get(admin.id) as { data: string } | undefined)
+        : undefined;
+    const now = new Date().toISOString();
+    const insertUser = db.prepare(
+        "INSERT INTO users (id, username, password_hash, role, note, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    );
+    const upsertConfig = db.prepare(
+        `INSERT INTO configs (user_id, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+    );
+
+    const created: Array<{ id: string; username: string; password: string; role: string; note: string; expiresAt: string | null; configCopied: boolean }> = [];
+    const tx = db.transaction(() => {
+        for (const item of prepared) {
+            const newId = crypto.randomUUID();
+            insertUser.run(newId, item.username, hashPassword(item.password), role, item.note, parsedExpiry.value, now);
+            let configCopied = false;
+            if (adminConfigRow) {
+                upsertConfig.run(newId, adminConfigRow.data, now);
+                configCopied = true;
+            }
+            created.push({
+                id: newId,
+                username: item.username,
+                password: item.password,
+                role,
+                note: item.note,
+                expiresAt: parsedExpiry.value,
+                configCopied,
+            });
+        }
+    });
+    tx();
+
+    audit(
+        admin.username,
+        "admin_batch_create_users",
+        `${created.length} users`,
+        `role:${role};names:${created.slice(0, 5).map((u) => u.username).join(",")}${created.length > 5 ? "..." : ""}`,
+    );
+    return c.json({ ok: true, data: { created } }, 201);
+});
+
+adminRoutes.patch("/users/:id", async (c) => {
+    const id = c.req.param("id");
+    const target = db.prepare("SELECT id, username, role, disabled, expires_at FROM users WHERE id = ?").get(id) as
+        | { id: string; username: string; role: string; disabled: number; expires_at: string | null }
+        | undefined;
+    if (!target) return c.json({ ok: false, error: "not-found" }, 404);
+    const body = await c.req.json<{ note?: string; expiresAt?: string | null }>();
+    const hasNote = body.note !== undefined;
+    const hasExpiry = body.expiresAt !== undefined;
+    if (!hasNote && !hasExpiry) return c.json({ ok: true, data: {} });
+
+    let nextExpiry = target.expires_at;
+    if (hasExpiry) {
+        const parsed = parseExpiresAt(body.expiresAt);
+        if (!parsed.ok) return c.json({ ok: false, error: "invalid-expires-at" }, 400);
+        nextExpiry = parsed.value;
+        if (target.role === "admin" && isUserExpired(nextExpiry) && !target.disabled && !isUserExpired(target.expires_at) && activeAdminCount() <= 1) {
+            return c.json({ ok: false, error: "last-admin" }, 409);
+        }
+    }
+
+    if (hasNote && hasExpiry) {
+        db.prepare("UPDATE users SET note = ?, expires_at = ? WHERE id = ?").run(normalizeNote(body.note), nextExpiry, id);
+    } else if (hasNote) {
+        db.prepare("UPDATE users SET note = ? WHERE id = ?").run(normalizeNote(body.note), id);
+    } else if (hasExpiry) {
+        db.prepare("UPDATE users SET expires_at = ? WHERE id = ?").run(nextExpiry, id);
+    }
+
+    if (hasExpiry && isUserExpired(nextExpiry)) {
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+    }
+
+    audit(
+        (c.get("user") as AuthUser).username,
+        "admin_update_user",
+        target.username,
+        `${hasNote ? `note:${normalizeNote(body.note)}` : ""}${hasNote && hasExpiry ? ";" : ""}${hasExpiry ? `expires:${nextExpiry || "never"}` : ""}`,
+    );
+    return c.json({ ok: true, data: {} });
+});
+
+adminRoutes.post("/users/:id/kick", (c) => {
+    const id = c.req.param("id");
+    const target = db.prepare("SELECT id, username FROM users WHERE id = ?").get(id) as { id: string; username: string } | undefined;
+    if (!target) return c.json({ ok: false, error: "not-found" }, 404);
+    const res = db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+    audit((c.get("user") as AuthUser).username, "admin_kick_user", target.username, `sessions:${res.changes}`);
+    return c.json({ ok: true, data: { revoked: res.changes } });
+});
+
+adminRoutes.post("/users/sync-config-all", (c) => {
+    const admin = c.get("user") as AuthUser;
+    const row = db.prepare("SELECT data FROM configs WHERE user_id = ?").get(admin.id) as { data: string } | undefined;
+    if (!row) return c.json({ ok: false, error: "admin-config-missing" }, 400);
+    const targets = db.prepare("SELECT id FROM users WHERE id != ?").all(admin.id) as Array<{ id: string }>;
+    const now = new Date().toISOString();
+    const stmt = db.prepare(
+        `INSERT INTO configs (user_id, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+    );
+    const tx = db.transaction(() => {
+        for (const target of targets) {
+            stmt.run(target.id, row.data, now);
+        }
+    });
+    tx();
+    audit(admin.username, "admin_sync_all_configs", "all", `count:${targets.length}`);
+    return c.json({ ok: true, data: { updated: targets.length } });
+});
+
+adminRoutes.post("/users/:id/sync-config", (c) => {
+    const admin = c.get("user") as AuthUser;
+    const target = db.prepare("SELECT id, username FROM users WHERE id = ?").get(c.req.param("id")) as { id: string; username: string } | undefined;
+    if (!target) return c.json({ ok: false, error: "not-found" }, 404);
+    const ok = copyAdminConfigToUser(admin.id, target.id);
+    if (!ok) return c.json({ ok: false, error: "admin-config-missing" }, 400);
+    audit(admin.username, "admin_sync_user_config", target.username);
+    return c.json({ ok: true, data: {} });
 });
 
 adminRoutes.post("/users/:id/disable", (c) => {
-    const target = db.prepare("SELECT id, role FROM users WHERE id = ?").get(c.req.param("id")) as { id: string; role: string } | undefined;
+    const target = db.prepare("SELECT id, username, role, disabled, expires_at FROM users WHERE id = ?").get(c.req.param("id")) as
+        | { id: string; username: string; role: string; disabled: number; expires_at: string | null }
+        | undefined;
     if (!target) return c.json({ ok: false, error: "not-found" }, 404);
+    if (target.role === "admin" && !target.disabled && !isUserExpired(target.expires_at) && activeAdminCount() <= 1) {
+        return c.json({ ok: false, error: "last-admin" }, 409);
+    }
     db.prepare("UPDATE users SET disabled = 1 WHERE id = ?").run(target.id);
     // Kill live sessions so the ban takes effect immediately.
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(target.id);
-    audit((c.get("user") as AuthUser).username, "admin_disable_user", target.id);
+    audit((c.get("user") as AuthUser).username, "admin_disable_user", target.username);
     return c.json({ ok: true, data: {} });
 });
 

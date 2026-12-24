@@ -9,6 +9,7 @@ import { useUserStore } from "@/stores/use-user-store";
 const ERROR_KEYS: Record<string, string> = {
     "invalid-credentials": "auth.error.invalidCredentials",
     "account-disabled": "auth.error.accountDisabled",
+    "account-expired": "auth.error.accountExpired",
     "invalid-username": "auth.error.invalidUsername",
     "invalid-password": "auth.error.invalidPassword",
     "username-taken": "auth.error.usernameTaken",

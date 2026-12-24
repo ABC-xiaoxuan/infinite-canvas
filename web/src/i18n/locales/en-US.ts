@@ -593,6 +593,7 @@ export default {
         loginAction: "Sign in",
         logoutAction: "Sign out",
         logoutSuccess: "Signed out",
+        changePassword: "Change password",
         backToHome: "Back to home",
         roleAdmin: "Admin",
         roleUser: "User",
@@ -604,6 +605,8 @@ export default {
         loginRequiredHint: "This page requires sign-in",
         error: {
             invalidCredentials: "Incorrect username or password",
+            accountDisabled: "Account has been disabled",
+            accountExpired: "This account has expired. Please contact an administrator.",
             invalidUsername: "Username must be 2-32 characters: letters, digits, underscore or dash",
             invalidPassword: "Password must be at least 6 characters",
             usernameTaken: "Username is already taken",

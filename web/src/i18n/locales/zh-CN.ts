@@ -593,6 +593,7 @@ export default {
         loginAction: "登录",
         logoutAction: "退出登录",
         logoutSuccess: "已退出登录",
+        changePassword: "修改密码",
         backToHome: "返回主页面",
         roleAdmin: "管理员",
         roleUser: "普通用户",
@@ -605,6 +606,7 @@ export default {
         error: {
             invalidCredentials: "用户名或密码错误",
             accountDisabled: "账号已被禁用",
+            accountExpired: "该账号已过有效期，请联系管理员续期",
             invalidUsername: "用户名需为 2-32 位字母、数字、下划线或中划线",
             invalidPassword: "密码至少 6 位",
             usernameTaken: "用户名已被占用",

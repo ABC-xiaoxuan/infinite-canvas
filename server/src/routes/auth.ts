@@ -5,7 +5,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { db, pruneExpiredSessions } from "../db";
 import { hashPassword, hashToken, newSessionToken, verifyPassword } from "../lib/hash";
 import { audit, getSetting } from "../lib/store";
-import { SESSION_COOKIE, type AuthUser } from "../middleware/auth";
+import { SESSION_COOKIE, isUserExpired, sessionUser, type AuthUser } from "../middleware/auth";
 
 const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS || 30);
 const INVITE_CODE = process.env.INVITE_CODE || "";
@@ -107,20 +107,44 @@ authRoutes.post("/login", async (c) => {
     const body = await c.req.json<{ username?: string; password?: string }>();
     const username = body.username?.trim() || "";
     if (!loginAllowed(username)) return c.json({ ok: false, error: "too-many-attempts" }, 429);
-    const row = db.prepare("SELECT id, username, role, password_hash, disabled FROM users WHERE username = ?").get(username) as
-        | (UserRow & { password_hash: string; disabled: number })
+    const row = db.prepare("SELECT id, username, role, password_hash, disabled, expires_at FROM users WHERE username = ?").get(username) as
+        | (UserRow & { password_hash: string; disabled: number; expires_at: string | null })
         | undefined;
     if (!row || row.disabled) {
         audit(username, row?.disabled ? "login_disabled" : "login_failed", username);
         return c.json({ ok: false, error: row?.disabled ? "account-disabled" : "invalid-credentials" }, 401);
     }
+    if (isUserExpired(row.expires_at)) {
+        audit(username, "login_expired", username);
+        return c.json({ ok: false, error: "account-expired" }, 401);
+    }
     if (!verifyPassword(body.password || "", row.password_hash)) {
         audit(username, "login_failed", username);
         return c.json({ ok: false, error: "invalid-credentials" }, 401);
     }
+    db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
     issueSession(c, row.id);
     audit(row.username, "login_success", row.username);
     return c.json({ ok: true, data: { user: publicUser(row) } });
+});
+
+authRoutes.post("/change-password", async (c) => {
+    const token = getCookie(c, SESSION_COOKIE);
+    const user = sessionUser(token);
+    if (!user || !token) return c.json({ ok: false, error: "unauthorized" }, 401);
+    const body = await c.req.json<{ currentPassword?: string; newPassword?: string }>();
+    const currentPassword = body.currentPassword || "";
+    const newPassword = body.newPassword || "";
+    if (newPassword.length < 6) return c.json({ ok: false, error: "invalid-password" }, 400);
+    const row = db.prepare("SELECT password_hash FROM users WHERE id = ?").get(user.id) as { password_hash: string } | undefined;
+    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+        return c.json({ ok: false, error: "invalid-current-password" }, 400);
+    }
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), user.id);
+    // Invalidate other sessions while keeping the current device signed in.
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(user.id, hashToken(token));
+    audit(user.username, "change_password", user.username);
+    return c.json({ ok: true, data: {} });
 });
 
 authRoutes.post("/logout", (c) => {
@@ -131,6 +155,6 @@ authRoutes.post("/logout", (c) => {
 });
 
 authRoutes.get("/me", (c) => {
-    const user = c.get("user");
+    const user = sessionUser(getCookie(c, SESSION_COOKIE));
     return c.json({ ok: true, data: { user: user ? { id: user.id, username: user.username, role: user.role } : null } });
 });

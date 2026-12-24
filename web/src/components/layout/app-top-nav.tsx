@@ -1,4 +1,4 @@
-import { Menu } from "lucide-react";
+import { Menu, ShieldCheck } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +8,7 @@ import { AuthActionButton } from "@/components/layout/auth-action-button";
 import { MobileNavDrawer } from "@/components/layout/mobile-nav-drawer";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { cn } from "@/lib/utils";
+import { useUserStore } from "@/stores/use-user-store";
 import { useState } from "react";
 
 const PRIMARY_NAV_SLUGS = new Set<NavigationToolSlug>(["canvas", "ecom", "batch", "image", "video"]);
@@ -16,9 +17,11 @@ const LIBRARY_NAV_SLUGS = new Set<NavigationToolSlug>(["prompts", "assets"]);
 export function AppTopNav() {
     const { t } = useTranslation();
     const { pathname } = useLocation();
+    const user = useUserStore((state) => state.user);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
     const hideHeader = /^\/canvas\/[^/]+/.test(pathname);
     const slug = pathname.split("/").filter(Boolean)[0];
+    const isAdminPage = slug === "admin";
     const activeToolSlug = navigationTools.some((tool) => tool.slug === slug) ? (slug as NavigationToolSlug) : undefined;
     const primaryNavTools = navigationTools.filter((tool) => PRIMARY_NAV_SLUGS.has(tool.slug));
     const libraryNavTools = navigationTools.filter((tool) => LIBRARY_NAV_SLUGS.has(tool.slug));
@@ -94,6 +97,24 @@ export function AppTopNav() {
                                         </Link>
                                     );
                                 })}
+
+                                {user?.role === "admin" ? (
+                                    <>
+                                        <span className="mx-1.5 h-4 w-px shrink-0 bg-border" />
+                                        <Link
+                                            to="/admin"
+                                            className={cn(
+                                                "relative flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13.5px] leading-none transition",
+                                                isAdminPage
+                                                    ? "bg-secondary font-semibold !text-foreground shadow-2xs"
+                                                    : "!text-muted-foreground hover:bg-accent hover:!text-foreground",
+                                            )}
+                                        >
+                                            <ShieldCheck className={cn("size-4", isAdminPage && "text-primary")} />
+                                            <span className="truncate">{t("admin.title")}</span>
+                                        </Link>
+                                    </>
+                                ) : null}
                             </nav>
                         </div>
 

@@ -1,16 +1,77 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Statistic, Switch, Table, Tabs, Tag, Typography } from "antd";
+import dayjs, { type Dayjs } from "dayjs";
+import {
+    App,
+    Button,
+    Card,
+    DatePicker,
+    Dropdown,
+    Form,
+    Input,
+    InputNumber,
+    Modal,
+    Popconfirm,
+    Segmented,
+    Select,
+    Space,
+    Statistic,
+    Switch,
+    Table,
+    Tabs,
+    Tag,
+    Typography,
+} from "antd";
+import type { MenuProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { Copy, Download, KeyRound, LogOut, MoreHorizontal, Pencil, RefreshCw, Search, Shield, Trash2, UserPlus, Users, Wand2 } from "lucide-react";
 
+import { useCopyText } from "@/hooks/use-copy-text";
 import { serverFetch, serverJsonInit } from "@/services/api/server-client";
 
-type AdminUser = { id: string; username: string; role: string; disabled: boolean; createdAt: string; projects: number };
+type AdminUser = {
+    id: string;
+    username: string;
+    role: string;
+    disabled: boolean;
+    note: string;
+    expiresAt: string | null;
+    expired: boolean;
+    lastLoginAt: string | null;
+    createdAt: string;
+    projects: number;
+    hasConfig?: boolean;
+};
+
+type IssuedAccountItem = {
+    username: string;
+    password: string;
+    role: string;
+    note?: string;
+    expiresAt?: string | null;
+    configCopied?: boolean;
+};
+
+type IssuedBatchModal = {
+    title: string;
+    items: IssuedAccountItem[];
+};
+
 type UsageRow = { id: string; username: string; projects: number; logs: number; assets: number; fileBytes: number };
 type UsageData = { perUser: UsageRow[]; totals: { projects: number; logs: number; assets: number; fileBytes: number; users: number } };
-type AiUsageData = { perUser: Array<{ id: string; username: string; requests: number; requestBytes: number; responseBytes: number; failedRequests: number }>; byHost: Array<{ host: string; requests: number; requestBytes: number; responseBytes: number }> };
+type AiUsageData = {
+    perUser: Array<{ id: string; username: string; requests: number; requestBytes: number; responseBytes: number; failedRequests: number }>;
+    byHost: Array<{ host: string; requests: number; requestBytes: number; responseBytes: number }>;
+};
 type AuditEvent = { actor: string; action: string; target: string; detail: string; createdAt: string };
 type BackupInfo = { name: string; size: number; createdAt: string };
+
+function generateStrongPassword(length = 12) {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+    const bytes = new Uint32Array(length);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (v) => chars[v % chars.length]).join("");
+}
 
 function formatBytes(bytes: number) {
     if (!bytes) return "0 B";
@@ -19,16 +80,158 @@ function formatBytes(bytes: number) {
     return `${(bytes / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
 }
 
+function formatDateTime(iso: string | null | undefined, emptyText = "—") {
+    if (!iso) return emptyText;
+    const d = dayjs(iso);
+    return d.isValid() ? d.format("YYYY-MM-DD HH:mm") : emptyText;
+}
+
+function formatExpiryLabel(iso: string | null | undefined) {
+    if (!iso) return "永久有效";
+    const d = dayjs(iso);
+    return d.isValid() ? d.format("YYYY-MM-DD HH:mm") : "永久有效";
+}
+
+function formatAdminError(error: unknown): string {
+    const raw = error instanceof Error ? error.message : "操作失败";
+    if (raw === "last-admin") return "不能停用、降级或过期最后一位有效管理员";
+    if (raw === "admin-config-missing") return "当前管理员尚未保存模型与渠道配置，请先在右上角「配置」中保存一次";
+    if (raw === "username-taken") return "该用户名已存在";
+    if (raw.startsWith("username-taken:")) return `以下用户名已被占用：${raw.slice("username-taken:".length)}`;
+    if (raw.startsWith("invalid-username:")) return `以下用户名格式不合法（需 2~32 位字母/数字/下划线/中划线）：${raw.slice("invalid-username:".length)}`;
+    if (raw.startsWith("duplicate-username:")) return `列表中存在重复用户名：${raw.slice("duplicate-username:".length)}`;
+    if (raw === "invalid-batch-size") return "单次批量创建支持 1~100 个账号";
+    if (raw === "invalid-expires-at") return "有效期格式不正确";
+    if (raw === "confirm-username-mismatch") return "输入的确认用户名不匹配";
+    return raw;
+}
+
+function parseBatchLines(text: string): Array<{ username: string; note: string }> {
+    const lines = text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    return lines.map((line) => {
+        const match = line.match(/^([^\s,，\t]+)(?:[\s,，\t]+(.+))?$/);
+        if (!match) return { username: line, note: "" };
+        return { username: match[1].trim(), note: (match[2] || "").trim() };
+    });
+}
+
+function buildPrefixItems(prefix: string, start: number, count: number, notePrefix: string): Array<{ username: string; note: string }> {
+    const cleanPrefix = prefix.trim();
+    const safeCount = Math.max(0, Math.min(100, Math.floor(count || 0)));
+    const safeStart = Math.max(1, Math.floor(start || 1));
+    const width = Math.max(2, String(safeStart + safeCount - 1).length);
+    const cleanNote = notePrefix.trim();
+    return Array.from({ length: safeCount }, (_, idx) => {
+        const seq = String(safeStart + idx).padStart(width, "0");
+        return {
+            username: `${cleanPrefix}${seq}`,
+            note: cleanNote ? `${cleanNote} #${seq}` : "",
+        };
+    });
+}
+
+function downloadCsv(filename: string, items: IssuedAccountItem[], loginUrl: string) {
+    const escapeCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    const headers = ["登录地址", "用户名", "初始密码", "角色", "备注/归属人", "有效期", "已同步模型配置"];
+    const rows = items.map((item) => [
+        loginUrl,
+        item.username,
+        item.password,
+        item.role === "admin" ? "管理员" : "普通用户",
+        item.note || "",
+        formatExpiryLabel(item.expiresAt),
+        item.configCopied ? "是" : "否",
+    ]);
+    const csv = `\uFEFF${[headers, ...rows].map((row) => row.map(escapeCell).join(",")).join("\n")}`;
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+}
+
+function ExpiryQuickSelect({ value, onChange }: { value: Dayjs | null; onChange: (next: Dayjs | null) => void }) {
+    return (
+        <div className="space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+                <Button size="small" type={!value ? "primary" : "default"} onClick={() => onChange(null)}>
+                    永久有效
+                </Button>
+                <Button size="small" onClick={() => onChange(dayjs().add(7, "day").endOf("day"))}>
+                    7 天
+                </Button>
+                <Button size="small" onClick={() => onChange(dayjs().add(30, "day").endOf("day"))}>
+                    30 天
+                </Button>
+                <Button size="small" onClick={() => onChange(dayjs().add(90, "day").endOf("day"))}>
+                    90 天
+                </Button>
+                <Button size="small" onClick={() => onChange(dayjs().add(1, "year").endOf("day"))}>
+                    1 年
+                </Button>
+            </div>
+            <DatePicker
+                showTime={{ format: "HH:mm" }}
+                format="YYYY-MM-DD HH:mm"
+                value={value}
+                onChange={(val) => onChange(val)}
+                placeholder="留空表示永久有效"
+                className="w-full"
+            />
+        </div>
+    );
+}
+
 function AdminUsersTab() {
     const { message, modal } = App.useApp();
     const { t } = useTranslation();
+    const copyText = useCopyText();
+
     const [users, setUsers] = useState<AdminUser[]>([]);
     const [loading, setLoading] = useState(false);
+    const [searchText, setSearchText] = useState("");
+    const [statusFilter, setStatusFilter] = useState<"all" | "active" | "admin" | "expired" | "disabled">("all");
+
+    // Create single user
     const [createOpen, setCreateOpen] = useState(false);
-    const [createForm] = Form.useForm<{ username: string; password: string; role: string }>();
+    const [createExpiry, setCreateExpiry] = useState<Dayjs | null>(null);
+    const [createForm] = Form.useForm<{ username: string; password: string; role: string; note: string; copyConfig: boolean }>();
+
+    // Batch create users
+    const [batchOpen, setBatchOpen] = useState(false);
+    const [batchMode, setBatchMode] = useState<"prefix" | "lines">("prefix");
+    const [batchPrefix, setBatchPrefix] = useState("studio_");
+    const [batchStart, setBatchStart] = useState(1);
+    const [batchCount, setBatchCount] = useState(5);
+    const [batchNotePrefix, setBatchNotePrefix] = useState("");
+    const [batchLinesText, setBatchLinesText] = useState("");
+    const [batchRole, setBatchRole] = useState<"user" | "admin">("user");
+    const [batchCopyConfig, setBatchCopyConfig] = useState(true);
+    const [batchExpiry, setBatchExpiry] = useState<Dayjs | null>(null);
+    const [batchSubmitting, setBatchSubmitting] = useState(false);
+
+    // Edit user note & expiry
+    const [editTarget, setEditTarget] = useState<AdminUser | null>(null);
+    const [editNote, setEditNote] = useState("");
+    const [editExpiry, setEditExpiry] = useState<Dayjs | null>(null);
+
+    // Reset password & delete
     const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
     const [resetForm] = Form.useForm<{ password: string }>();
-    const [deleteConfirm, setDeleteConfirm] = useState("");
+    const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
+    const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
+
+    // Issued accounts delivery modal
+    const [issuedModal, setIssuedModal] = useState<IssuedBatchModal | null>(null);
+
+    // Settings
     const [inviteCode, setInviteCode] = useState("");
     const [inviteInput, setInviteInput] = useState("");
     const [quotaMb, setQuotaMb] = useState(0);
@@ -56,52 +259,188 @@ function AdminUsersTab() {
         void refresh();
     }, [refresh]);
 
-    const act = async (fn: () => Promise<unknown>, successText: string) => {
+    const act = async <T,>(fn: () => Promise<T>, successText?: string): Promise<T | undefined> => {
         try {
-            await fn();
-            message.success(successText);
+            const res = await fn();
+            if (successText) message.success(successText);
+            await refresh();
+            return res;
+        } catch (error) {
+            message.error(formatAdminError(error));
+            return undefined;
+        }
+    };
+
+    const stats = useMemo(() => {
+        const total = users.length;
+        const active = users.filter((u) => !u.disabled && !u.expired).length;
+        const inactive = total - active;
+        const configured = users.filter((u) => u.hasConfig).length;
+        return { total, active, inactive, configured };
+    }, [users]);
+
+    const filteredUsers = useMemo(() => {
+        const keyword = searchText.trim().toLowerCase();
+        return users.filter((u) => {
+            if (statusFilter === "active" && (u.disabled || u.expired)) return false;
+            if (statusFilter === "admin" && u.role !== "admin") return false;
+            if (statusFilter === "expired" && !u.expired) return false;
+            if (statusFilter === "disabled" && !u.disabled) return false;
+            if (!keyword) return true;
+            return u.username.toLowerCase().includes(keyword) || (u.note || "").toLowerCase().includes(keyword);
+        });
+    }, [users, searchText, statusFilter]);
+
+    const batchPreviewItems = useMemo(() => {
+        if (batchMode === "prefix") {
+            return batchPrefix.trim() ? buildPrefixItems(batchPrefix, batchStart, batchCount, batchNotePrefix) : [];
+        }
+        return parseBatchLines(batchLinesText);
+    }, [batchMode, batchPrefix, batchStart, batchCount, batchNotePrefix, batchLinesText]);
+
+    const loginUrl = `${window.location.origin}/login`;
+
+    const formatDeliveryText = (items: IssuedAccountItem[]) => {
+        if (items.length === 1) {
+            const account = items[0];
+            return [
+                `无限画布登录地址：${loginUrl}`,
+                `账号：${account.username}`,
+                `密码：${account.password}`,
+                `角色：${account.role === "admin" ? "管理员" : "普通用户"}`,
+                account.note ? `备注：${account.note}` : "",
+                `有效期：${formatExpiryLabel(account.expiresAt)}`,
+                account.configCopied ? "说明：已同步默认模型与生图渠道，登录后可直接使用，建议在左上角菜单自行修改密码。" : "说明：登录后可在左上角菜单自行修改密码。",
+            ]
+                .filter(Boolean)
+                .join("\n");
+        }
+        const header = [
+            `无限画布登录地址：${loginUrl}`,
+            `本次共分配 ${items.length} 个账号（有效期：${formatExpiryLabel(items[0]?.expiresAt)}）：`,
+            "",
+        ];
+        const rows = items.map(
+            (item, idx) =>
+                `${idx + 1}. 账号：${item.username}  ｜  密码：${item.password}${item.note ? `  ｜  备注：${item.note}` : ""}`,
+        );
+        return [...header, ...rows, "", "提示：成员登录后可在左上角账号菜单自行修改密码。"].join("\n");
+    };
+
+    const handleBatchSubmit = async () => {
+        if (!batchPreviewItems.length) {
+            message.warning("请先填写有效的账号前缀或粘贴账号名单");
+            return;
+        }
+        if (batchPreviewItems.length > 100) {
+            message.warning("单次最多批量创建 100 个账号");
+            return;
+        }
+        setBatchSubmitting(true);
+        try {
+            const res = await serverFetch<{ created: IssuedAccountItem[] }>(
+                "/api/admin/users/batch",
+                serverJsonInit("POST", {
+                    items: batchPreviewItems,
+                    role: batchRole,
+                    copyConfig: batchCopyConfig,
+                    expiresAt: batchExpiry ? batchExpiry.toISOString() : null,
+                }),
+            );
+            message.success(`成功创建 ${res.created.length} 个账号`);
+            setBatchOpen(false);
+            setIssuedModal({
+                title: `已批量生成 ${res.created.length} 个账号，可一键复制或导出交付`,
+                items: res.created,
+            });
             await refresh();
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "failed");
+            message.error(formatAdminError(error));
+        } finally {
+            setBatchSubmitting(false);
         }
     };
 
     const columns: ColumnsType<AdminUser> = [
-        { title: t("admin.users.username"), dataIndex: "username", key: "username" },
         {
-            title: t("admin.users.role"),
-            dataIndex: "role",
-            key: "role",
-            render: (role: string, record) => (
-                <Space>
-                    <Tag color={role === "admin" ? "gold" : "default"}>{role === "admin" ? t("admin.users.admin") : t("admin.users.user")}</Tag>
-                    <Button
-                        size="small"
-                        type="text"
-                        onClick={() =>
-                            modal.confirm({
-                                title: role === "admin" ? t("admin.users.demoteConfirm") : t("admin.users.promoteConfirm"),
-                                content: record.username,
-                                onOk: () => act(() => serverFetch(`/api/admin/users/${record.id}/role`, serverJsonInit("POST", { role: role === "admin" ? "user" : "admin" })), t("admin.users.roleUpdated")),
-                            })
-                        }
-                    >
-                        {role === "admin" ? t("admin.users.demote") : t("admin.users.promote")}
-                    </Button>
-                </Space>
+            title: "账号与备注",
+            dataIndex: "username",
+            key: "username",
+            width: 210,
+            render: (username: string, record) => (
+                <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                        <span className="font-medium text-foreground">{username}</span>
+                        <Tag color={record.role === "admin" ? "gold" : "default"} className="m-0 text-[11px]">
+                            {record.role === "admin" ? t("admin.users.admin") : t("admin.users.user")}
+                        </Tag>
+                    </div>
+                    {record.note ? <div className="mt-0.5 truncate text-xs text-muted-foreground">{record.note}</div> : null}
+                </div>
             ),
         },
-        { title: t("admin.users.projects"), dataIndex: "projects", key: "projects", width: 90 },
+        {
+            title: "状态与有效期",
+            key: "status",
+            width: 175,
+            render: (_, record) => (
+                <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                        {record.disabled ? (
+                            <Tag color="red" className="m-0">
+                                已禁用
+                            </Tag>
+                        ) : record.expired ? (
+                            <Tag color="orange" className="m-0">
+                                已过期
+                            </Tag>
+                        ) : (
+                            <Tag color="green" className="m-0">
+                                正常
+                            </Tag>
+                        )}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                        {record.expiresAt ? `至 ${formatDateTime(record.expiresAt)}` : "永久有效"}
+                    </div>
+                </div>
+            ),
+        },
+        {
+            title: "最近登录",
+            dataIndex: "lastLoginAt",
+            key: "lastLoginAt",
+            width: 140,
+            render: (val: string | null) => (
+                <span className="text-xs text-muted-foreground">{formatDateTime(val, "尚未登录")}</span>
+            ),
+        },
+        {
+            title: "模型配置",
+            dataIndex: "hasConfig",
+            key: "hasConfig",
+            width: 96,
+            render: (hasConfig?: boolean) => (
+                <Tag color={hasConfig ? "blue" : "default"} className="m-0">
+                    {hasConfig ? "已分配" : "未配置"}
+                </Tag>
+            ),
+        },
+        { title: t("admin.users.projects"), dataIndex: "projects", key: "projects", width: 76 },
         {
             title: t("admin.users.enabled"),
             dataIndex: "disabled",
             key: "disabled",
-            width: 110,
+            width: 76,
             render: (disabled: boolean, record) => (
                 <Switch
+                    size="small"
                     checked={!disabled}
                     onChange={(checked) =>
-                        act(() => serverFetch(`/api/admin/users/${record.id}/${checked ? "enable" : "disable"}`, serverJsonInit("POST", {})), t("admin.users.statusUpdated"))
+                        act(
+                            () => serverFetch(`/api/admin/users/${record.id}/${checked ? "enable" : "disable"}`, serverJsonInit("POST", {})),
+                            t("admin.users.statusUpdated"),
+                        )
                     }
                 />
             ),
@@ -109,43 +448,201 @@ function AdminUsersTab() {
         {
             title: t("admin.users.actions"),
             key: "actions",
-            width: 220,
-            render: (_, record) => (
-                <Space>
-                    <Button size="small" onClick={() => { setResetTarget(record); resetForm.resetFields(); }}>
-                        {t("admin.users.resetPassword")}
-                    </Button>
-                    <Popconfirm
-                        title={t("admin.users.deleteConfirmTitle")}
-                        description={
-                            <Space direction="vertical">
-                                <Typography.Text type="danger">{t("admin.users.deleteWarning")}</Typography.Text>
-                                <Input placeholder={record.username} value={deleteConfirm === record.id ? deleteInputFor(record.id) : ""} onChange={(event) => setDeleteInputFor(record.id, event.target.value)} size="small" />
-                            </Space>
-                        }
-                        onConfirm={() => act(() => serverFetch(`/api/admin/users/${record.id}`, { method: "DELETE", body: JSON.stringify({ confirmUsername: deleteInputFor(record.id) }) }), t("admin.users.deleted"))}
-                        disabled={record.role === "admin"}
-                    >
-                        <Button size="small" danger disabled={record.role === "admin"}>
-                            {t("admin.users.delete")}
+            width: 240,
+            render: (_, record) => {
+                const moreItems: MenuProps["items"] = [
+                    {
+                        key: "sync",
+                        icon: <RefreshCw className="size-3.5" />,
+                        label: "同步我的模型配置",
+                        onClick: () =>
+                            modal.confirm({
+                                title: `将当前管理员的模型渠道同步给「${record.username}」？`,
+                                okText: "同步",
+                                cancelText: "取消",
+                                onOk: () =>
+                                    act(
+                                        () => serverFetch(`/api/admin/users/${record.id}/sync-config`, serverJsonInit("POST", {})),
+                                        `已同步模型配置给 ${record.username}`,
+                                    ),
+                            }),
+                    },
+                    {
+                        key: "kick",
+                        icon: <LogOut className="size-3.5" />,
+                        label: "强制下线（清空登录态）",
+                        onClick: () =>
+                            act(
+                                () => serverFetch(`/api/admin/users/${record.id}/kick`, serverJsonInit("POST", {})),
+                                `已清空 ${record.username} 的在线会话`,
+                            ),
+                    },
+                    {
+                        key: "role",
+                        icon: <Shield className="size-3.5" />,
+                        label: record.role === "admin" ? t("admin.users.demote") : t("admin.users.promote"),
+                        onClick: () =>
+                            modal.confirm({
+                                title: record.role === "admin" ? t("admin.users.demoteConfirm") : t("admin.users.promoteConfirm"),
+                                content: record.username,
+                                onOk: () =>
+                                    act(
+                                        () =>
+                                            serverFetch(
+                                                `/api/admin/users/${record.id}/role`,
+                                                serverJsonInit("POST", { role: record.role === "admin" ? "user" : "admin" }),
+                                            ),
+                                        t("admin.users.roleUpdated"),
+                                    ),
+                            }),
+                    },
+                    { type: "divider" },
+                    {
+                        key: "delete",
+                        danger: true,
+                        disabled: record.role === "admin",
+                        icon: <Trash2 className="size-3.5" />,
+                        label: t("admin.users.delete"),
+                        onClick: () => {
+                            setDeleteConfirmInput("");
+                            setDeleteTarget(record);
+                        },
+                    },
+                ];
+
+                return (
+                    <Space size={6}>
+                        <Button
+                            size="small"
+                            icon={<Pencil className="size-3.5" />}
+                            onClick={() => {
+                                setEditTarget(record);
+                                setEditNote(record.note || "");
+                                setEditExpiry(record.expiresAt ? dayjs(record.expiresAt) : null);
+                            }}
+                        >
+                            编辑
                         </Button>
-                    </Popconfirm>
-                </Space>
-            ),
+                        <Button
+                            size="small"
+                            icon={<KeyRound className="size-3.5" />}
+                            onClick={() => {
+                                setResetTarget(record);
+                                resetForm.setFieldsValue({ password: generateStrongPassword() });
+                            }}
+                        >
+                            改密
+                        </Button>
+                        <Dropdown trigger={["click"]} menu={{ items: moreItems }}>
+                            <Button size="small" icon={<MoreHorizontal className="size-3.5" />} />
+                        </Dropdown>
+                    </Space>
+                );
+            },
         },
     ];
 
-    const deleteInputs = new Map<string, string>();
-    function deleteInputFor(id: string) {
-        return deleteInputs.get(id) || "";
-    }
-    function setDeleteInputFor(id: string, value: string) {
-        deleteInputs.set(id, value);
-        setDeleteConfirm(id);
-    }
-
     return (
         <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Card size="small" className="rounded-2xl">
+                    <Statistic title="账号总数" value={stats.total} />
+                </Card>
+                <Card size="small" className="rounded-2xl">
+                    <Statistic title="正常可用" value={stats.active} />
+                </Card>
+                <Card size="small" className="rounded-2xl">
+                    <Statistic title="禁用 / 已过期" value={stats.inactive} />
+                </Card>
+                <Card size="small" className="rounded-2xl">
+                    <Statistic title="已配模型渠道" value={stats.configured} />
+                </Card>
+            </div>
+
+            <Card
+                size="small"
+                title={t("admin.users.title")}
+                extra={
+                    <Space size={8} wrap>
+                        <Popconfirm
+                            title="将当前管理员的模型渠道与默认模型同步给所有其他账号？"
+                            description="会覆盖其他成员当前的模型渠道配置，使其开箱即用。"
+                            okText="立即同步"
+                            cancelText="取消"
+                            onConfirm={() =>
+                                act(() => serverFetch<{ updated: number }>("/api/admin/users/sync-config-all", serverJsonInit("POST", {}))).then((res) => {
+                                    if (res) message.success(`已为 ${res.updated} 个账号同步最新模型配置`);
+                                })
+                            }
+                        >
+                            <Button size="small" icon={<RefreshCw className="size-3.5" />}>
+                                同步配置给全部成员
+                            </Button>
+                        </Popconfirm>
+                        <Button
+                            size="small"
+                            icon={<Users className="size-3.5" />}
+                            onClick={() => {
+                                setBatchMode("prefix");
+                                setBatchPrefix("studio_");
+                                setBatchStart(1);
+                                setBatchCount(5);
+                                setBatchNotePrefix("");
+                                setBatchLinesText("");
+                                setBatchRole("user");
+                                setBatchCopyConfig(true);
+                                setBatchExpiry(null);
+                                setBatchOpen(true);
+                            }}
+                        >
+                            批量分配账号
+                        </Button>
+                        <Button
+                            type="primary"
+                            size="small"
+                            icon={<UserPlus className="size-3.5" />}
+                            onClick={() => {
+                                setCreateExpiry(null);
+                                setCreateOpen(true);
+                                createForm.setFieldsValue({
+                                    username: "",
+                                    password: generateStrongPassword(),
+                                    role: "user",
+                                    note: "",
+                                    copyConfig: true,
+                                });
+                            }}
+                        >
+                            {t("admin.users.create")}
+                        </Button>
+                    </Space>
+                }
+            >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <Input
+                        allowClear
+                        prefix={<Search className="size-3.5 text-muted-foreground" />}
+                        placeholder="搜索用户名或备注归属人..."
+                        value={searchText}
+                        onChange={(event) => setSearchText(event.target.value)}
+                        className="w-64"
+                    />
+                    <Segmented
+                        size="small"
+                        value={statusFilter}
+                        onChange={(val) => setStatusFilter(val as typeof statusFilter)}
+                        options={[
+                            { label: `全部 (${users.length})`, value: "all" },
+                            { label: "正常", value: "active" },
+                            { label: "管理员", value: "admin" },
+                            { label: "已过期", value: "expired" },
+                            { label: "已禁用", value: "disabled" },
+                        ]}
+                    />
+                </div>
+                <Table rowKey="id" columns={columns} dataSource={filteredUsers} loading={loading} pagination={{ pageSize: 20, hideOnSinglePage: true }} size="small" scroll={{ x: 960 }} />
+            </Card>
+
             <Card size="small" title={t("admin.invite.title")}>
                 <Space wrap>
                     <Input
@@ -177,55 +674,348 @@ function AdminUsersTab() {
                     </Space>
                 </div>
             </Card>
-            <Card
-                size="small"
-                title={t("admin.users.title")}
-                extra={
-                    <Button type="primary" size="small" onClick={() => { setCreateOpen(true); createForm.resetFields(); }}>
-                        {t("admin.users.create")}
-                    </Button>
-                }
-            >
-                <Table rowKey="id" columns={columns} dataSource={users} loading={loading} pagination={false} size="small" />
-            </Card>
+
+            {/* 单个新建账号弹窗 */}
             <Modal
                 title={t("admin.users.create")}
                 open={createOpen}
                 onCancel={() => setCreateOpen(false)}
+                okText="创建并生成交付信息"
                 onOk={() =>
-                    createForm.validateFields().then((values) =>
-                        act(() => serverFetch("/api/admin/users", serverJsonInit("POST", values)), t("admin.users.created")).then(() => setCreateOpen(false)),
-                    )
+                    createForm.validateFields().then(async (values) => {
+                        const expiresAt = createExpiry ? createExpiry.toISOString() : null;
+                        const res = await act(
+                            () =>
+                                serverFetch<{ id: string; username: string; role: string; note: string; expiresAt: string | null; configCopied: boolean }>(
+                                    "/api/admin/users",
+                                    serverJsonInit("POST", { ...values, expiresAt }),
+                                ),
+                            t("admin.users.created"),
+                        );
+                        if (res) {
+                            setCreateOpen(false);
+                            setIssuedModal({
+                                title: "账号创建成功，可一键复制发给成员",
+                                items: [
+                                    {
+                                        username: values.username.trim(),
+                                        password: values.password,
+                                        role: values.role,
+                                        note: values.note?.trim(),
+                                        expiresAt: res.expiresAt,
+                                        configCopied: res.configCopied,
+                                    },
+                                ],
+                            });
+                        }
+                    })
                 }
             >
-                <Form form={createForm} layout="vertical" initialValues={{ role: "user" }}>
-                    <Form.Item name="username" label={t("auth.username")} rules={[{ required: true }]}>
-                        <Input autoComplete="off" />
+                <Form form={createForm} layout="vertical" initialValues={{ role: "user", copyConfig: true, note: "" }}>
+                    <Form.Item
+                        name="username"
+                        label={t("auth.username")}
+                        extra="2~32 位字母、数字、下划线或中划线"
+                        rules={[{ required: true, pattern: /^[a-zA-Z0-9_-]{2,32}$/, message: "请输入 2~32 位字母、数字、下划线或中划线" }]}
+                    >
+                        <Input autoComplete="off" placeholder="例如：design_01" />
                     </Form.Item>
-                    <Form.Item name="password" label={t("auth.password")} rules={[{ required: true, min: 6 }]}>
-                        <Input.Password autoComplete="new-password" />
+                    <Form.Item label={t("auth.password")} required>
+                        <div className="flex items-center gap-2">
+                            <Form.Item name="password" noStyle rules={[{ required: true, min: 6, message: "密码至少 6 位" }]}>
+                                <Input.Password autoComplete="new-password" />
+                            </Form.Item>
+                            <Button icon={<Wand2 className="size-3.5" />} onClick={() => createForm.setFieldValue("password", generateStrongPassword())}>
+                                随机密码
+                            </Button>
+                        </div>
+                    </Form.Item>
+                    <Form.Item name="note" label="备注 / 归属人">
+                        <Input maxLength={200} placeholder="例如：设计部-张三 / 电商客户试用" />
+                    </Form.Item>
+                    <Form.Item label="账号有效期">
+                        <ExpiryQuickSelect value={createExpiry} onChange={setCreateExpiry} />
                     </Form.Item>
                     <Form.Item name="role" label={t("admin.users.role")}>
-                        <Select style={{ width: 120 }} options={[{ value: "user", label: t("admin.users.user") }, { value: "admin", label: t("admin.users.admin") }]} />
+                        <Select style={{ width: 160 }} options={[{ value: "user", label: t("admin.users.user") }, { value: "admin", label: t("admin.users.admin") }]} />
+                    </Form.Item>
+                    <Form.Item
+                        name="copyConfig"
+                        label="同步分配我的模型与渠道配置"
+                        valuePropName="checked"
+                        extra="开启后，该账号首次登录即可直接使用你已配置好的生图与多模态渠道，无需自行填写密钥。"
+                    >
+                        <Switch />
                     </Form.Item>
                 </Form>
             </Modal>
+
+            {/* 批量分配账号弹窗 */}
+            <Modal
+                title="批量分配账号"
+                open={batchOpen}
+                width={580}
+                confirmLoading={batchSubmitting}
+                okText={`立即生成${batchPreviewItems.length ? ` (${batchPreviewItems.length} 个)` : ""}`}
+                cancelText="取消"
+                onCancel={() => setBatchOpen(false)}
+                onOk={() => void handleBatchSubmit()}
+            >
+                <div className="space-y-4 pt-2">
+                    <Segmented
+                        block
+                        value={batchMode}
+                        onChange={(val) => setBatchMode(val as "prefix" | "lines")}
+                        options={[
+                            { label: "按前缀自动编号", value: "prefix" },
+                            { label: "粘贴名单批量创建", value: "lines" },
+                        ]}
+                    />
+
+                    {batchMode === "prefix" ? (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div>
+                                <div className="mb-1 text-xs font-medium text-foreground">账号前缀</div>
+                                <Input value={batchPrefix} onChange={(e) => setBatchPrefix(e.target.value)} placeholder="如 studio_" />
+                            </div>
+                            <div>
+                                <div className="mb-1 text-xs font-medium text-foreground">起始编号</div>
+                                <InputNumber min={1} max={9999} value={batchStart} onChange={(v) => setBatchStart(v || 1)} className="w-full" />
+                            </div>
+                            <div>
+                                <div className="mb-1 text-xs font-medium text-foreground">生成数量（1~100）</div>
+                                <InputNumber min={1} max={100} value={batchCount} onChange={(v) => setBatchCount(v || 1)} className="w-full" />
+                            </div>
+                            <div className="sm:col-span-3">
+                                <div className="mb-1 text-xs font-medium text-foreground">统一备注前缀（可选）</div>
+                                <Input value={batchNotePrefix} onChange={(e) => setBatchNotePrefix(e.target.value)} placeholder="例如：视觉组体验账号" />
+                            </div>
+                        </div>
+                    ) : (
+                        <div>
+                            <div className="mb-1 text-xs font-medium text-foreground">每行一个账号（支持「用户名 备注」或「用户名,备注」）</div>
+                            <Input.TextArea
+                                rows={5}
+                                value={batchLinesText}
+                                onChange={(e) => setBatchLinesText(e.target.value)}
+                                placeholder={"zhangsan 设计部-张三\nlisi 运营部-李四\nclient_01 试用客户A"}
+                            />
+                        </div>
+                    )}
+
+                    <div className="rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                        预计生成 <span className="font-semibold text-foreground">{batchPreviewItems.length}</span> 个账号
+                        {batchPreviewItems.length > 0 ? (
+                            <span>
+                                ：{batchPreviewItems.slice(0, 4).map((i) => i.username).join("、")}
+                                {batchPreviewItems.length > 4 ? ` 等共 ${batchPreviewItems.length} 个` : ""}
+                            </span>
+                        ) : null}
+                    </div>
+
+                    <div>
+                        <div className="mb-1.5 text-xs font-medium text-foreground">统一有效期</div>
+                        <ExpiryQuickSelect value={batchExpiry} onChange={setBatchExpiry} />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-3">
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs text-foreground">账号角色</span>
+                            <Select
+                                size="small"
+                                style={{ width: 120 }}
+                                value={batchRole}
+                                onChange={(val) => setBatchRole(val)}
+                                options={[{ value: "user", label: t("admin.users.user") }, { value: "admin", label: t("admin.users.admin") }]}
+                            />
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <Switch size="small" checked={batchCopyConfig} onChange={setBatchCopyConfig} />
+                            <span className="text-xs text-foreground">自动同步我的模型与渠道配置</span>
+                        </div>
+                    </div>
+                </div>
+            </Modal>
+
+            {/* 编辑备注与有效期弹窗 */}
+            <Modal
+                title={`编辑账号 - ${editTarget?.username || ""}`}
+                open={Boolean(editTarget)}
+                okText="保存修改"
+                cancelText="取消"
+                onCancel={() => setEditTarget(null)}
+                onOk={async () => {
+                    if (!editTarget) return;
+                    const res = await act(
+                        () =>
+                            serverFetch(
+                                `/api/admin/users/${editTarget.id}`,
+                                serverJsonInit("PATCH", {
+                                    note: editNote,
+                                    expiresAt: editExpiry ? editExpiry.toISOString() : null,
+                                }),
+                            ),
+                        "账号信息已更新",
+                    );
+                    if (res) setEditTarget(null);
+                }}
+            >
+                <div className="space-y-4 pt-2">
+                    <div>
+                        <div className="mb-1 text-xs font-medium text-foreground">备注 / 归属人</div>
+                        <Input maxLength={200} value={editNote} onChange={(e) => setEditNote(e.target.value)} placeholder="记录这个账号分给了谁" />
+                    </div>
+                    <div>
+                        <div className="mb-1.5 text-xs font-medium text-foreground">账号有效期（到期后自动禁止登录并踢下线）</div>
+                        <ExpiryQuickSelect value={editExpiry} onChange={setEditExpiry} />
+                    </div>
+                </div>
+            </Modal>
+
+            {/* 重置密码弹窗 */}
             <Modal
                 title={`${t("admin.users.resetPassword")} - ${resetTarget?.username || ""}`}
                 open={Boolean(resetTarget)}
                 onCancel={() => setResetTarget(null)}
+                okText="确认重置"
                 onOk={() =>
-                    resetForm.validateFields().then((values) =>
-                        act(() => serverFetch(`/api/admin/users/${resetTarget?.id}/reset-password`, serverJsonInit("POST", values)), t("admin.users.passwordReset")).then(() => setResetTarget(null)),
-                    )
+                    resetForm.validateFields().then(async (values) => {
+                        if (!resetTarget) return;
+                        const res = await act(
+                            () => serverFetch(`/api/admin/users/${resetTarget.id}/reset-password`, serverJsonInit("POST", values)),
+                            t("admin.users.passwordReset"),
+                        );
+                        if (res) {
+                            const target = resetTarget;
+                            setResetTarget(null);
+                            setIssuedModal({
+                                title: "密码已重置，对方需使用新密码重新登录",
+                                items: [
+                                    {
+                                        username: target.username,
+                                        password: values.password,
+                                        role: target.role,
+                                        note: target.note,
+                                        expiresAt: target.expiresAt,
+                                    },
+                                ],
+                            });
+                        }
+                    })
                 }
             >
                 <Form form={resetForm} layout="vertical">
-                    <Form.Item name="password" label={t("auth.password")} rules={[{ required: true, min: 6 }]}>
-                        <Input.Password autoComplete="new-password" />
+                    <Form.Item label={t("auth.password")} required>
+                        <div className="flex items-center gap-2">
+                            <Form.Item name="password" noStyle rules={[{ required: true, min: 6, message: "密码至少 6 位" }]}>
+                                <Input.Password autoComplete="new-password" />
+                            </Form.Item>
+                            <Button icon={<Wand2 className="size-3.5" />} onClick={() => resetForm.setFieldValue("password", generateStrongPassword())}>
+                                随机密码
+                            </Button>
+                        </div>
                     </Form.Item>
                 </Form>
             </Modal>
+
+            {/* 删除用户确认弹窗 */}
+            <Modal
+                title={t("admin.users.deleteConfirmTitle")}
+                open={Boolean(deleteTarget)}
+                okText="确认永久删除"
+                okButtonProps={{ danger: true, disabled: !deleteTarget || deleteConfirmInput !== deleteTarget.username }}
+                cancelText="取消"
+                onCancel={() => setDeleteTarget(null)}
+                onOk={async () => {
+                    if (!deleteTarget) return;
+                    const res = await act(
+                        () =>
+                            serverFetch(`/api/admin/users/${deleteTarget.id}`, {
+                                method: "DELETE",
+                                body: JSON.stringify({ confirmUsername: deleteConfirmInput }),
+                            }),
+                        t("admin.users.deleted"),
+                    );
+                    if (res) {
+                        setDeleteTarget(null);
+                        setDeleteConfirmInput("");
+                    }
+                }}
+            >
+                <div className="space-y-3 pt-1">
+                    <Typography.Text type="danger">{t("admin.users.deleteWarning")}</Typography.Text>
+                    <Input
+                        placeholder={`请输入 ${deleteTarget?.username || ""} 以确认删除`}
+                        value={deleteConfirmInput}
+                        onChange={(event) => setDeleteConfirmInput(event.target.value)}
+                    />
+                </div>
+            </Modal>
+
+            {/* 交付信息汇总弹窗（单个/批量通用） */}
+            <Modal
+                title={issuedModal?.title || "账号交付信息"}
+                open={Boolean(issuedModal)}
+                width={issuedModal && issuedModal.items.length > 1 ? 660 : 520}
+                onCancel={() => setIssuedModal(null)}
+                footer={
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                        <Button onClick={() => setIssuedModal(null)}>关闭</Button>
+                        {issuedModal && issuedModal.items.length > 1 ? (
+                            <Button
+                                icon={<Download className="size-3.5" />}
+                                onClick={() =>
+                                    downloadCsv(`infinite-canvas-accounts-${dayjs().format("YYYYMMDD-HHmm")}.csv`, issuedModal.items, loginUrl)
+                                }
+                            >
+                                导出 CSV 表格
+                            </Button>
+                        ) : null}
+                        <Button
+                            type="primary"
+                            icon={<Copy className="size-3.5" />}
+                            onClick={() => {
+                                if (!issuedModal) return;
+                                void copyText(formatDeliveryText(issuedModal.items), "已复制交付信息，可直接粘贴发送");
+                            }}
+                        >
+                            一键复制交付信息
+                        </Button>
+                    </div>
+                }
+            >
+                {issuedModal ? (
+                    <div className="space-y-3 py-2">
+                        {issuedModal.items.length > 1 ? (
+                            <Table
+                                rowKey="username"
+                                size="small"
+                                pagination={{ pageSize: 8, hideOnSinglePage: true }}
+                                dataSource={issuedModal.items}
+                                columns={[
+                                    { title: "账号", dataIndex: "username", key: "username" },
+                                    {
+                                        title: "初始密码",
+                                        dataIndex: "password",
+                                        key: "password",
+                                        render: (pwd: string) => <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{pwd}</code>,
+                                    },
+                                    { title: "备注", dataIndex: "note", key: "note", render: (v?: string) => v || "—" },
+                                    { title: "有效期", dataIndex: "expiresAt", key: "expiresAt", render: (v?: string | null) => formatExpiryLabel(v) },
+                                ]}
+                            />
+                        ) : (
+                            <pre className="whitespace-pre-wrap rounded-xl border border-border bg-muted/40 p-3.5 text-xs leading-6 text-foreground">
+                                {formatDeliveryText(issuedModal.items)}
+                            </pre>
+                        )}
+                        <div className="text-xs text-muted-foreground">
+                            请妥善保存初始密码，关闭窗口后密码不会再次明文展示（后续如需更换可使用「改密」重置）。
+                        </div>
+                    </div>
+                ) : null}
+            </Modal>
+
             <span className="hidden">{inviteCode}</span>
         </div>
     );
