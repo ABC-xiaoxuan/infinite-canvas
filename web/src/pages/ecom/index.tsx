@@ -1164,7 +1164,7 @@ export default function EcomSuitePage() {
                                                 <button
                                                     type="button"
                                                     onClick={() => openConfigDialog(false, "channels")}
-                                                    className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                                                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition hover:text-foreground"
                                                 >
                                                     <Settings2 className="size-3" />
                                                     管理渠道
@@ -1410,7 +1410,7 @@ export default function EcomSuitePage() {
                                                 </p>
                                             ) : null}
                                         </div>
-                                        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-primary">
+                                        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
                                             {styleLockExpanded ? "收起" : "展开编辑"}
                                             {styleLockExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                                         </span>

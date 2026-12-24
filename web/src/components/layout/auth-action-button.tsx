@@ -93,7 +93,7 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
                 type="button"
                 style={style}
                 className={cn(
-                    "inline-flex h-8 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/80 px-3 text-xs font-medium text-foreground transition hover:bg-accent hover:text-primary",
+                    "inline-flex h-8 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/80 px-3 text-xs font-medium text-foreground transition hover:bg-accent",
                     variant === "canvas" && "border-border bg-card/80 text-current backdrop-blur-md hover:bg-accent",
                     className,
                 )}

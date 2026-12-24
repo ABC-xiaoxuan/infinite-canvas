@@ -26,7 +26,7 @@ export function AppTopNav() {
                         <div className="flex min-w-0 items-center">
                             <AuthActionButton className="mr-3" />
                             <span className="mr-3 hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
-                            <Link to="/" className="flex h-full shrink-0 items-center gap-2 text-sm font-semibold leading-none tracking-tight text-foreground transition hover:text-primary">
+                            <Link to="/" className="flex h-full shrink-0 items-center gap-2 text-sm font-semibold leading-none tracking-tight !text-foreground transition hover:opacity-75">
                                 <span
                                     className="size-5 shrink-0 bg-current"
                                     style={{
@@ -58,8 +58,8 @@ export function AppTopNav() {
                                             className={cn(
                                                 "relative flex h-14 shrink-0 items-center gap-2 text-[13.5px] leading-6 transition after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full",
                                                 active
-                                                    ? "font-semibold text-primary after:bg-primary"
-                                                    : "text-muted-foreground after:bg-transparent hover:text-foreground",
+                                                    ? "font-semibold !text-foreground after:bg-primary"
+                                                    : "!text-muted-foreground after:bg-transparent hover:!text-foreground",
                                             )}
                                         >
                                             <Icon className="size-4" />
