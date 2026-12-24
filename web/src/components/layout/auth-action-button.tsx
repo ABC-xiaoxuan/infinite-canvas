@@ -38,8 +38,8 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
                 style={style}
                 onClick={() => navigate(loginUrl)}
                 className={cn(
-                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-stone-300 bg-stone-950 px-3 text-xs font-medium text-white transition hover:bg-stone-800 dark:border-stone-700 dark:bg-stone-100 dark:text-stone-950 dark:hover:bg-stone-200",
-                    variant === "canvas" && "border-black/15 bg-black/5 text-current hover:bg-black/10 dark:border-white/15 dark:bg-white/10 dark:hover:bg-white/20",
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-medium text-primary-foreground shadow-xs transition hover:brightness-110 active:scale-[0.98]",
+                    variant === "canvas" && "border border-primary/25 bg-primary/90 text-white hover:bg-primary",
                     className,
                 )}
             >
@@ -93,8 +93,8 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
                 type="button"
                 style={style}
                 className={cn(
-                    "inline-flex h-8 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-stone-200 bg-stone-100/80 px-2.5 text-xs font-medium text-stone-800 transition hover:bg-stone-200/80 dark:border-stone-700 dark:bg-stone-800/80 dark:text-stone-100 dark:hover:bg-stone-700/80",
-                    variant === "canvas" && "border-black/15 bg-black/5 text-current hover:bg-black/10 dark:border-white/15 dark:bg-white/10 dark:hover:bg-white/20",
+                    "inline-flex h-8 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/80 px-3 text-xs font-medium text-foreground transition hover:bg-accent hover:text-primary",
+                    variant === "canvas" && "border-border bg-card/80 text-current backdrop-blur-md hover:bg-accent",
                     className,
                 )}
                 title={user.username}

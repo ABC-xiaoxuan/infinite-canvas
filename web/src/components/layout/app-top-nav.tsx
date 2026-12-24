@@ -21,12 +21,12 @@ export function AppTopNav() {
     return (
         <>
             {!hideHeader ? (
-                <header className="sticky top-0 z-20 h-14 shrink-0 border-b border-stone-200 bg-background/90 backdrop-blur-xl dark:border-stone-800">
+                <header className="sticky top-0 z-20 h-14 shrink-0 border-b border-border bg-white/75 backdrop-blur-2xl backdrop-saturate-150 dark:bg-[#16181e]/78">
                     <div className="mx-auto flex h-full w-full max-w-[1600px] items-stretch justify-between gap-4 px-4 lg:px-6">
                         <div className="flex min-w-0 items-center">
                             <AuthActionButton className="mr-3" />
-                            <span className="mr-3 hidden h-4 w-px shrink-0 bg-stone-200 sm:inline-block dark:bg-stone-800" />
-                            <Link to="/" className="flex h-full shrink-0 items-center gap-2 text-sm font-semibold leading-none tracking-tight text-stone-950 transition hover:text-stone-600 dark:text-stone-100 dark:hover:text-stone-300">
+                            <span className="mr-3 hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
+                            <Link to="/" className="flex h-full shrink-0 items-center gap-2 text-sm font-semibold leading-none tracking-tight text-foreground transition hover:text-primary">
                                 <span
                                     className="size-5 shrink-0 bg-current"
                                     style={{
@@ -34,12 +34,12 @@ export function AppTopNav() {
                                         WebkitMask: "url(/logo.svg) center / contain no-repeat",
                                     }}
                                 />
-                                <span className="text-base font-medium">{t("meta.title")}</span>
+                                <span className="text-[15px] font-semibold tracking-tight">{t("meta.title")}</span>
                             </Link>
 
                             <button
                                 type="button"
-                                className="ml-3 inline-flex size-8 shrink-0 items-center justify-center text-stone-600 transition hover:text-stone-950 md:hidden dark:text-stone-300 dark:hover:text-white"
+                                className="ml-3 inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground md:hidden"
                                 onClick={() => setMobileNavOpen(true)}
                                 aria-label={t("topNav.openMenu")}
                                 title={t("topNav.menu")}
@@ -56,10 +56,10 @@ export function AppTopNav() {
                                             key={tool.slug}
                                             to={`/${tool.slug}`}
                                             className={cn(
-                                                "relative flex h-14 shrink-0 items-center gap-2 text-sm leading-6 transition after:absolute after:inset-x-0 after:bottom-0 after:h-px",
+                                                "relative flex h-14 shrink-0 items-center gap-2 text-[13.5px] leading-6 transition after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full",
                                                 active
-                                                    ? "font-medium text-stone-950 after:bg-stone-950 dark:text-stone-100 dark:after:bg-stone-100"
-                                                    : "text-stone-500 after:bg-transparent hover:text-stone-950 dark:text-stone-400 dark:hover:text-stone-100",
+                                                    ? "font-semibold text-primary after:bg-primary"
+                                                    : "text-muted-foreground after:bg-transparent hover:text-foreground",
                                             )}
                                         >
                                             <Icon className="size-4" />

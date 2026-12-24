@@ -49,72 +49,73 @@
 }
 
 :root {
-    --radius: 0.625rem;
-    --border: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --input: oklch(0.922 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+    --radius: 0.75rem;
+    --border: rgba(60, 60, 67, 0.12);
+    --ring: rgba(79, 70, 229, 0.35);
+    --background: #f5f5f7;
+    --foreground: #1d1d1f;
+    --card: #ffffff;
+    --card-foreground: #1d1d1f;
+    --popover: #ffffff;
+    --popover-foreground: #1d1d1f;
+    --primary: #4f46e5;
+    --primary-foreground: #ffffff;
+    --secondary: #eceef2;
+    --secondary-foreground: #1d1d1f;
+    --muted: #eceef2;
+    --muted-foreground: #6e6e73;
+    --accent: rgba(79, 70, 229, 0.08);
+    --accent-foreground: #3730a3;
+    --destructive: #ff3b30;
+    --input: rgba(60, 60, 67, 0.14);
+    --chart-1: #4f46e5;
+    --chart-2: #6366f1;
+    --chart-3: #3b82f6;
+    --chart-4: #34c759;
+    --chart-5: #ff9f0a;
+    --sidebar: #fbfbfd;
+    --sidebar-foreground: #1d1d1f;
+    --sidebar-primary: #4f46e5;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: rgba(79, 70, 229, 0.08);
+    --sidebar-accent-foreground: #3730a3;
+    --sidebar-border: rgba(60, 60, 67, 0.1);
+    --sidebar-ring: rgba(79, 70, 229, 0.35);
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --border: oklch(1 0 0 / 10%);
-    --ring: oklch(0.556 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --input: oklch(1 0 0 / 15%);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --background: #111216;
+    --foreground: #f5f5f7;
+    --border: rgba(255, 255, 255, 0.09);
+    --ring: rgba(99, 102, 241, 0.45);
+    --card: #1a1c22;
+    --card-foreground: #f5f5f7;
+    --popover: #22252e;
+    --popover-foreground: #f5f5f7;
+    --primary: #6366f1;
+    --primary-foreground: #ffffff;
+    --secondary: #23262f;
+    --secondary-foreground: #f5f5f7;
+    --muted: #23262f;
+    --muted-foreground: #98989f;
+    --accent: rgba(99, 102, 241, 0.16);
+    --accent-foreground: #c7d2fe;
+    --destructive: #ff453a;
+    --input: rgba(255, 255, 255, 0.13);
+    --chart-1: #6366f1;
+    --chart-2: #818cf8;
+    --chart-3: #60a5fa;
+    --chart-4: #30d158;
+    --chart-5: #ff9f0a;
+    --sidebar: #16181e;
+    --sidebar-foreground: #f5f5f7;
+    --sidebar-primary: #6366f1;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: rgba(99, 102, 241, 0.16);
+    --sidebar-accent-foreground: #c7d2fe;
+    --sidebar-border: rgba(255, 255, 255, 0.09);
+    --sidebar-ring: rgba(99, 102, 241, 0.45);
 }
 
 @layer base {
@@ -125,6 +126,9 @@
     body {
         height: 100%;
         overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
     }
     body {
         @apply bg-background text-foreground;
@@ -142,7 +146,7 @@
 
 @layer utilities {
     .ai-title-aurora {
-        background: linear-gradient(90deg, #111827 0%, #111827 36%, #6b7280 54%, #111827 72%, #111827 100%);
+        background: linear-gradient(90deg, #1d1d1f 0%, #1d1d1f 34%, #4f46e5 52%, #1d1d1f 70%, #1d1d1f 100%);
         background-size: 220% 100%;
         -webkit-background-clip: text;
         background-clip: text;
@@ -151,7 +155,7 @@
     }
 
     .dark .ai-title-aurora {
-        background: linear-gradient(90deg, #fafaf9 0%, #fafaf9 36%, #a8a29e 54%, #fafaf9 72%, #fafaf9 100%);
+        background: linear-gradient(90deg, #f5f5f7 0%, #f5f5f7 34%, #818cf8 52%, #f5f5f7 70%, #f5f5f7 100%);
         background-size: 220% 100%;
         -webkit-background-clip: text;
         background-clip: text;
@@ -165,7 +169,7 @@
         }
         50% {
             background-position: 100% 50%;
-            filter: drop-shadow(0 12px 28px rgba(28, 25, 23, 0.08));
+            filter: drop-shadow(0 12px 28px rgba(79, 70, 229, 0.14));
         }
     }
 
@@ -181,49 +185,49 @@
     .prompt-filter-tag.ant-tag-checkable {
         margin: 0;
         border: 1px solid transparent;
-        border-radius: 6px;
-        padding: 5px 10px;
-        color: #57534e;
-        font-size: 14px;
+        border-radius: 999px;
+        padding: 5px 12px;
+        color: #6e6e73;
+        font-size: 13px;
         line-height: 1;
         transition:
-            background 0.15s ease,
-            border-color 0.15s ease,
-            box-shadow 0.15s ease,
-            color 0.15s ease;
+            background 0.18s ease,
+            border-color 0.18s ease,
+            box-shadow 0.18s ease,
+            color 0.18s ease;
     }
 
     .prompt-filter-tag.ant-tag-checkable:hover {
-        background: rgba(28, 25, 23, 0.06);
-        color: #1c1917;
+        background: rgba(79, 70, 229, 0.08);
+        color: #1d1d1f;
     }
 
     .prompt-filter-tag.ant-tag-checkable.is-active,
     .prompt-filter-tag.ant-tag-checkable-checked {
-        background: #111111;
-        border-color: #111111;
+        background: #4f46e5;
+        border-color: #4f46e5;
         color: #ffffff;
         font-weight: 600;
     }
 
     .dark .prompt-filter-tag.ant-tag-checkable {
-        color: #e7e5e4;
+        color: #98989f;
     }
 
     .dark .prompt-filter-tag.ant-tag-checkable:hover {
-        background: rgba(255, 255, 255, 0.1);
-        color: #ffffff;
+        background: rgba(99, 102, 241, 0.16);
+        color: #f5f5f7;
     }
 
     .dark .prompt-filter-tag.ant-tag-checkable.is-active,
     .dark .prompt-filter-tag.ant-tag-checkable-checked {
-        background: rgba(250, 250, 249, 0.96);
-        border-color: rgba(255, 255, 255, 0.88);
+        background: #6366f1;
+        border-color: rgba(129, 140, 248, 0.6);
         box-shadow:
-            0 0 0 1px rgba(255, 255, 255, 0.18),
-            0 6px 18px rgba(0, 0, 0, 0.22);
-        color: #0c0a09 !important;
-        font-weight: 700;
+            0 0 0 1px rgba(99, 102, 241, 0.25),
+            0 6px 18px rgba(99, 102, 241, 0.26);
+        color: #ffffff !important;
+        font-weight: 600;
     }
 
     .thin-scrollbar {
