@@ -28,7 +28,8 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const user = useUserStore((state) => state.user);
     const canvasTheme = canvasThemes[theme];
-    const naturalIconClass = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-white [&_svg]:size-4";
+    const naturalIconClass =
+        "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-4";
     const iconStyle: CSSProperties | undefined = variant === "canvas" ? { color: canvasTheme.node.text } : undefined;
     const versionStyle = iconStyle;
     const locale = i18n.resolvedLanguage as AppLocale;
@@ -39,7 +40,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
         <div className="inline-flex shrink-0 items-center gap-1">
             {user?.role === "admin" ? (
                 <Tooltip title={t("admin.title")} mouseEnterDelay={0.2}>
-                    <Link to="/admin" className={naturalIconClass} style={iconStyle} aria-label={t("admin.title")}>
+                    <Link to="/admin" className={`${naturalIconClass} !text-muted-foreground hover:!text-foreground`} style={iconStyle} aria-label={t("admin.title")}>
                         <ShieldCheck className="size-4" />
                     </Link>
                 </Tooltip>
@@ -49,7 +50,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                     <Puzzle className="size-4" />
                 </button>
             ) : null}
-            <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={naturalIconClass} style={iconStyle} aria-label={t("topNav.docs")} title={t("topNav.docs")}>
+            <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={`${naturalIconClass} !text-muted-foreground hover:!text-foreground`} style={iconStyle} aria-label={t("topNav.docs")} title={t("topNav.docs")}>
                 <BookOpen className="size-4" />
             </a>
             {showConfig ? (

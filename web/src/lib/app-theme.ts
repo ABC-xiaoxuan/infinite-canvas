@@ -1,7 +1,7 @@
 import type { ThemeConfig } from "antd";
 import { theme as antdTheme } from "antd";
 
-/** Apple HIG 语义层级 × 工作室极简靛蓝配色 */
+/** Apple HIG 语义层级 × 工作室极简靛蓝配色（正文与链接保持纯粹中性墨黑/纯白） */
 const studioIndigo = {
     light: {
         primary: "#4f46e5",
@@ -10,6 +10,7 @@ const studioIndigo = {
         primaryText: "#ffffff",
         bgLayout: "#f5f5f7",
         bgContainer: "#ffffff",
+        inputBg: "#fbfbfd",
         elevatedBg: "#ffffff",
         border: "rgba(60, 60, 67, 0.13)",
         borderSecondary: "rgba(60, 60, 67, 0.08)",
@@ -36,6 +37,7 @@ const studioIndigo = {
         primaryText: "#ffffff",
         bgLayout: "#111216",
         bgContainer: "#1a1c22",
+        inputBg: "#14161c",
         elevatedBg: "#22252e",
         border: "rgba(255, 255, 255, 0.11)",
         borderSecondary: "rgba(255, 255, 255, 0.07)",
@@ -49,7 +51,7 @@ const studioIndigo = {
         linkHover: "#ffffff",
         tableSelectedBg: "rgba(99, 102, 241, 0.12)",
         tableSelectedHoverBg: "rgba(99, 102, 241, 0.18)",
-        segmentedTrackBg: "#15171d",
+        segmentedTrackBg: "#13151b",
         segmentedItemSelectedBg: "#2a2e39",
         success: "#30d158",
         warning: "#ff9f0a",
@@ -90,14 +92,47 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
             controlItemBgHover: color.itemHoverBg,
             controlItemBgActive: color.itemSelectedBg,
             controlItemBgActiveHover: color.itemSelectedHoverBg,
+            controlOutlineWidth: 2,
         },
         components: {
             Button: {
-                primaryShadow: dark ? "0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18)" : "0 1px 2px rgba(79, 70, 229, 0.22)",
+                primaryShadow: dark
+                    ? "0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18)"
+                    : "0 1px 2px rgba(79, 70, 229, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16)",
                 defaultShadow: "none",
                 borderRadius: 10,
                 borderRadiusLG: 12,
                 borderRadiusSM: 8,
+            },
+            Input: {
+                colorBgContainer: color.inputBg,
+                activeShadow: dark ? "0 0 0 2px rgba(99, 102, 241, 0.28)" : "0 0 0 2px rgba(79, 70, 229, 0.18)",
+                borderRadius: 10,
+                borderRadiusLG: 12,
+            },
+            InputNumber: {
+                colorBgContainer: color.inputBg,
+                activeShadow: dark ? "0 0 0 2px rgba(99, 102, 241, 0.28)" : "0 0 0 2px rgba(79, 70, 229, 0.18)",
+                borderRadius: 10,
+            },
+            Select: {
+                colorBgContainer: color.inputBg,
+                optionActiveBg: color.itemHoverBg,
+                optionSelectedBg: color.itemSelectedBg,
+                optionSelectedColor: color.itemSelectedText,
+                borderRadius: 10,
+            },
+            Card: {
+                borderRadiusLG: 16,
+                colorBorderSecondary: color.borderSecondary,
+            },
+            Tag: {
+                borderRadiusSM: 999,
+            },
+            Tabs: {
+                inkBarColor: color.primary,
+                itemSelectedColor: color.text,
+                itemHoverColor: color.text,
             },
             Segmented: {
                 trackBg: color.segmentedTrackBg,
@@ -109,7 +144,7 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
             Modal: {
                 contentBg: color.elevatedBg,
                 headerBg: color.elevatedBg,
-                borderRadiusLG: 16,
+                borderRadiusLG: 18,
             },
             Dropdown: {
                 colorBgElevated: color.elevatedBg,
@@ -129,11 +164,6 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
                 darkItemHoverBg: studioIndigo.dark.itemHoverBg,
                 darkItemSelectedBg: studioIndigo.dark.itemSelectedBg,
                 darkItemSelectedColor: studioIndigo.dark.itemSelectedText,
-            },
-            Select: {
-                optionActiveBg: color.itemHoverBg,
-                optionSelectedBg: color.itemSelectedBg,
-                optionSelectedColor: color.itemSelectedText,
             },
             Table: {
                 rowSelectedBg: color.tableSelectedBg,

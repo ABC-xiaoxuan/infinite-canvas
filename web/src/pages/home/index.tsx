@@ -71,6 +71,7 @@ export default function IndexPage() {
             title: t("navigation.canvas"),
             subtitle: "自由画布编排、节点连线生成与多图精修",
             badge: "核心工作台",
+            iconTone: "bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300",
             icon: Maximize2,
             onClick: () => navigate("/canvas"),
         },
@@ -79,6 +80,7 @@ export default function IndexPage() {
             title: t("navigation.ecom"),
             subtitle: "AI 识图策划、1,173 套商业套图库与批量出图",
             badge: "电商专享",
+            iconTone: "bg-violet-500/12 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300",
             icon: ShoppingBag,
             onClick: () => navigate("/ecom"),
         },
@@ -87,6 +89,7 @@ export default function IndexPage() {
             title: t("navigation.batch"),
             subtitle: "快捷词批量制作淘宝 SKU 图、尺寸标注与多场景",
             badge: "批量提效",
+            iconTone: "bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300",
             icon: Layers,
             onClick: () => navigate("/batch"),
         },
@@ -95,6 +98,7 @@ export default function IndexPage() {
             title: `${t("navigation.image")} · ${t("navigation.video")}`,
             subtitle: "单图快速出图、多参考图编辑与 AI 视频创作",
             badge: "多模态",
+            iconTone: "bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300",
             icon: ImagePlus,
             onClick: () => navigate("/image"),
             secondaryAction: { label: t("navigation.video"), icon: Video, onClick: () => navigate("/video") },
@@ -105,26 +109,35 @@ export default function IndexPage() {
 
     return (
         <main className="thin-scrollbar relative h-full overflow-y-auto bg-background text-foreground">
-            <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 py-8 lg:py-10">
-                {/* 顶部精炼启动台欢迎区 */}
-                <section className="flex flex-col justify-between gap-6 rounded-2xl border border-border bg-card px-6 py-7 shadow-2xs sm:flex-row sm:items-end sm:px-8">
-                    <div className="max-w-2xl">
-                        <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-3 py-1 text-xs font-medium text-muted-foreground">
-                            <Sparkles className="size-3.5 text-primary" />
-                            <span>{user ? `欢迎回来，${user.username}` : "AI 视觉与电商套图工作台"}</span>
+            <div className="mx-auto flex w-full max-w-6xl flex-col gap-9 px-6 py-8 lg:py-10">
+                {/* 顶部精炼启动台欢迎区（带柔和 Apple 氛围光层） */}
+                <section className="relative overflow-hidden rounded-3xl border border-border bg-card px-6 py-7 shadow-xs sm:px-8 sm:py-8">
+                    <div className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-primary/10 blur-3xl dark:bg-primary/18" />
+                    <div className="pointer-events-none absolute -bottom-28 right-36 size-64 rounded-full bg-sky-500/8 blur-3xl dark:bg-sky-400/10" />
+                    <div className="relative flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
+                        <div className="max-w-2xl">
+                            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/75 px-3 py-1 text-xs font-medium text-muted-foreground">
+                                <Sparkles className="size-3.5 text-primary" />
+                                <span>{user ? `欢迎回来，${user.username}` : "AI 视觉与电商套图工作台"}</span>
+                            </div>
+                            <h1 className="ai-title-aurora text-3xl font-semibold tracking-tight sm:text-4xl">{t("meta.title")}</h1>
+                            <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground sm:text-[15px]">
+                                把无限画布编排、电商商品套图流水线、多图批量处理与多模态生成放进同一套轻量工作台，打开即用。
+                            </p>
+                            <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                                <span className="rounded-full border border-border/80 bg-background/70 px-2.5 py-0.5">1,173 套商业套图库</span>
+                                <span className="rounded-full border border-border/80 bg-background/70 px-2.5 py-0.5">多模态策划 &amp; 并发出图</span>
+                                <span className="rounded-full border border-border/80 bg-background/70 px-2.5 py-0.5">跨设备云端同步</span>
+                            </div>
                         </div>
-                        <h1 className="ai-title-aurora text-3xl font-semibold tracking-tight sm:text-4xl">{t("meta.title")}</h1>
-                        <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground sm:text-[15px]">
-                            把无限画布编排、电商商品套图流水线、多图批量处理与多模态生成放进同一套轻量工作台，打开即用。
-                        </p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-                        <Button type="primary" size="large" icon={<Plus className="size-4" />} onClick={createAndOpenCanvas}>
-                            {t("canvas.create")}
-                        </Button>
-                        <Button size="large" icon={<ShoppingBag className="size-4" />} onClick={() => navigate("/ecom")}>
-                            制作商品套图
-                        </Button>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+                            <Button type="primary" size="large" icon={<Plus className="size-4" />} onClick={createAndOpenCanvas}>
+                                {t("canvas.create")}
+                            </Button>
+                            <Button size="large" icon={<ShoppingBag className="size-4" />} onClick={() => navigate("/ecom")}>
+                                制作商品套图
+                            </Button>
+                        </div>
                     </div>
                 </section>
 
@@ -149,11 +162,11 @@ export default function IndexPage() {
                                             card.onClick();
                                         }
                                     }}
-                                    className="apple-card group flex cursor-pointer flex-col justify-between rounded-2xl border border-border bg-card p-5 text-left"
+                                    className="apple-card group flex cursor-pointer flex-col justify-between rounded-2xl border border-border bg-card p-5 text-left hover:border-primary/35"
                                 >
                                     <div>
                                         <div className="mb-4 flex items-center justify-between gap-2">
-                                            <div className="flex size-10 items-center justify-center rounded-xl bg-secondary text-foreground transition group-hover:bg-primary group-hover:text-primary-foreground">
+                                            <div className={cn("flex size-10 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105", card.iconTone)}>
                                                 <Icon className="size-5" />
                                             </div>
                                             <span className="rounded-full bg-secondary/80 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">

@@ -69,32 +69,47 @@ export default function LoginPage() {
     };
 
     return (
-        <main className="flex h-full items-center justify-center bg-background px-4">
-            <div className="w-full max-w-sm">
-                <div className="mb-8 flex flex-col items-center gap-3">
-                    <div className="h-12 w-12 bg-stone-900 dark:bg-stone-100" style={{ mask: "url(/logo.svg) center / contain no-repeat", WebkitMask: "url(/logo.svg) center / contain no-repeat" }} />
-                    <h1 className="text-lg font-semibold text-stone-950 dark:text-stone-100">{t("auth.title")}</h1>
-                    <p className="text-sm text-stone-500">{t("auth.description")}</p>
+        <main className="relative flex h-full items-center justify-center overflow-hidden bg-background px-4">
+            <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-primary/10 blur-3xl dark:bg-primary/15" />
+
+            <div className="relative w-full max-w-[400px] rounded-3xl border border-border bg-card p-8 shadow-xl">
+                <div className="mb-7 flex flex-col items-center text-center">
+                    <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-[#1d1d1f] shadow-md dark:border dark:border-white/15 dark:bg-[#23262f]">
+                        <div
+                            className="size-7 bg-white"
+                            style={{ mask: "url(/logo.svg) center / contain no-repeat", WebkitMask: "url(/logo.svg) center / contain no-repeat" }}
+                        />
+                    </div>
+                    <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("auth.title")}</h1>
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{t("auth.description")}</p>
                 </div>
-                {error && (
-                    <Alert type="error" showIcon className="mb-4" message={t(error)} />
-                )}
+
+                {error && <Alert type="error" showIcon className="mb-4 rounded-xl" message={t(error)} />}
+
                 <Form form={form} layout="vertical" onFinish={submit} requiredMark={false}>
                     <Form.Item name="username" label={t("auth.username")} rules={[{ required: true, message: t("auth.error.usernameRequired") }]}>
-                        <Input autoComplete="username" />
+                        <Input size="large" autoComplete="username" />
                     </Form.Item>
                     <Form.Item name="password" label={t("auth.password")} rules={[{ required: true, message: t("auth.error.passwordRequired") }]}>
-                        <Input.Password autoComplete={mode === "login" ? "current-password" : "new-password"} />
+                        <Input.Password size="large" autoComplete={mode === "login" ? "current-password" : "new-password"} />
                     </Form.Item>
                     {mode === "register" && (
                         <Form.Item name="inviteCode" label={t("auth.inviteCode")} rules={[{ required: true, message: t("auth.error.inviteCodeRequired") }]}>
-                            <Input />
+                            <Input size="large" />
                         </Form.Item>
                     )}
-                    <Button type="primary" htmlType="submit" block loading={loading}>
+                    <Button
+                        type="primary"
+                        size="large"
+                        htmlType="submit"
+                        block
+                        loading={loading}
+                        className="mt-1 !h-11 !rounded-xl !border-0 !bg-[#1d1d1f] !text-white hover:!bg-black dark:!bg-[#f5f5f7] dark:!text-[#1d1d1f] dark:hover:!bg-white"
+                    >
                         {mode === "setup" ? t("auth.setupAction") : mode === "register" ? t("auth.registerAction") : t("auth.loginAction")}
                     </Button>
                 </Form>
+
                 {serverStatus?.registrationOpen && mode !== "setup" && (
                     <div className="mt-4 text-center text-sm">
                         {mode === "register" ? (
@@ -108,9 +123,11 @@ export default function LoginPage() {
                         )}
                     </div>
                 )}
-                {from.startsWith("/admin") && <p className="mt-2 text-center text-xs text-stone-400">{t("auth.loginRequiredHint")}</p>}
-                <div className="mt-4 text-center">
-                    <Button type="link" size="small" onClick={() => navigate("/", { replace: true })}>
+
+                {from.startsWith("/admin") && <p className="mt-3 text-center text-xs text-muted-foreground">{t("auth.loginRequiredHint")}</p>}
+
+                <div className="mt-5 border-t border-border/70 pt-4 text-center">
+                    <Button type="link" size="small" className="!text-muted-foreground hover:!text-foreground" onClick={() => navigate("/", { replace: true })}>
                         {t("auth.backToHome")}
                     </Button>
                 </div>
