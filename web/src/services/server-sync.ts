@@ -1,6 +1,11 @@
 import localforage from "localforage";
 
 import { serverFetch, serverJsonInit } from "@/services/api/server-client";
+import { useUserStore } from "@/stores/use-user-store";
+
+function isSignedIn() {
+    return Boolean(useUserStore.getState().user);
+}
 
 export type ServerProject = { id: string; title: string; data: unknown; updatedAt: string; deletedAt: string | null };
 export type ServerLog = { id: string; data: unknown; updatedAt: string; deletedAt: string | null };
@@ -9,12 +14,14 @@ export type ServerAsset = { id: string; data: unknown; updatedAt: string; delete
 let canvasPushTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Upload a single canvas project (title + full JSON data), debounced per project id. */
 export function scheduleProjectPush(projectId: string, snapshot: () => { title: string; data: unknown } | null) {
+    if (!isSignedIn()) return;
     const timer = canvasPushTimers.get(projectId);
     if (timer) clearTimeout(timer);
     canvasPushTimers.set(
         projectId,
         setTimeout(() => {
             canvasPushTimers.delete(projectId);
+            if (!isSignedIn()) return;
             const payload = snapshot();
             if (!payload) return;
             void serverFetch(`/api/canvas/projects/${projectId}`, serverJsonInit("PUT", { project: payload })).catch(() => undefined);
@@ -28,10 +35,12 @@ export async function fetchServerProjects() {
 }
 
 export async function pushProjectImmediate(project: { id: string; title: string; data: unknown }) {
+    if (!isSignedIn()) return;
     await serverFetch(`/api/canvas/projects/${project.id}`, serverJsonInit("PUT", { project: { title: project.title, data: project.data } }));
 }
 
 export async function deleteServerProject(id: string) {
+    if (!isSignedIn()) return;
     await serverFetch(`/api/canvas/projects/${id}`, { method: "DELETE" }).catch(() => undefined);
 }
 
@@ -39,6 +48,7 @@ const logPushTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** Persist a generation log to the server, debounced; snapshot is read at flush time. */
 export function scheduleLogPush(domain: "image" | "video", logId: string, snapshot: () => unknown) {
+    if (!isSignedIn()) return;
     const key = `${domain}:${logId}`;
     const timer = logPushTimers.get(key);
     if (timer) clearTimeout(timer);
@@ -46,12 +56,14 @@ export function scheduleLogPush(domain: "image" | "video", logId: string, snapsh
         key,
         setTimeout(() => {
             logPushTimers.delete(key);
+            if (!isSignedIn()) return;
             void serverFetch(`/api/logs/${domain}/${logId}`, serverJsonInit("PUT", { log: snapshot() })).catch(() => undefined);
         }, 800),
     );
 }
 
 export function scheduleLogDelete(domain: "image" | "video", logId: string) {
+    if (!isSignedIn()) return;
     void serverFetch(`/api/logs/${domain}/${logId}`, { method: "DELETE" }).catch(() => undefined);
 }
 
@@ -63,18 +75,21 @@ export async function fetchServerLogs(domain: "image" | "video") {
 const assetPushTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function scheduleAssetPush(assetId: string, snapshot: () => unknown) {
+    if (!isSignedIn()) return;
     const timer = assetPushTimers.get(assetId);
     if (timer) clearTimeout(timer);
     assetPushTimers.set(
         assetId,
         setTimeout(() => {
             assetPushTimers.delete(assetId);
+            if (!isSignedIn()) return;
             void serverFetch(`/api/assets/${assetId}`, serverJsonInit("PUT", { asset: snapshot() })).catch(() => undefined);
         }, 800),
     );
 }
 
 export function scheduleAssetDelete(assetId: string) {
+    if (!isSignedIn()) return;
     void serverFetch(`/api/assets/${assetId}`, { method: "DELETE" }).catch(() => undefined);
 }
 
@@ -178,6 +193,7 @@ export function serverFileIdFor(storageKey: string) {
 /** Upload a blob for a local storageKey and remember the mapping (deduped per key). */
 const uploadInFlight = new Map<string, Promise<void>>();
 export function uploadFileForStorageKey(storageKey: string, getBlob: () => Promise<Blob | null>) {
+    if (!isSignedIn()) return Promise.resolve();
     if (serverFileIds.has(storageKey)) return Promise.resolve();
     const pending = uploadInFlight.get(storageKey);
     if (pending) return pending;

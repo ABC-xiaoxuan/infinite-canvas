@@ -3,6 +3,7 @@ import { BookOpen, Download, Home, Images, Menu, PanelLeftClose, PanelLeftOpen, 
 import { Button, Dropdown, Modal, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
+import { AuthActionButton } from "@/components/layout/auth-action-button";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useCanvasSidePanelStore } from "@/stores/use-canvas-side-panel-store";
@@ -67,8 +68,9 @@ export function CanvasTopBar({
 
     return (
         <>
-            <div className="pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between pl-1 pr-4">
+            <div className="pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between pl-2 pr-4">
                 <div className="pointer-events-auto flex min-w-0 items-center gap-2">
+                    <AuthActionButton variant="canvas" />
                     <Tooltip title={sidePanelOpen ? t("canvas.collapsePanel") : t("canvas.expandPanel")}>
                         <button
                             type="button"

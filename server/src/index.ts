@@ -22,6 +22,7 @@ app.use("*", logger());
 app.get("/api/health", (c) => c.json({ ok: true, data: { ok: true } }));
 
 app.route("/api/auth", authRoutes);
+app.route("/api/ecom", ecomRoutes);
 
 app.use("/api/*", requireAuth);
 app.route("/api/config", configRoutes);
@@ -30,7 +31,6 @@ app.route("/api/logs", logRoutes);
 app.route("/api/assets", assetRoutes);
 app.route("/api/files", fileRoutes);
 app.route("/api/ai", aiRoutes);
-app.route("/api/ecom", ecomRoutes);
 app.use("/api/admin/*", requireAdmin);
 app.route("/api/admin", adminRoutes);
 

@@ -108,7 +108,12 @@ export default function LoginPage() {
                         )}
                     </div>
                 )}
-                {from !== "/" && <p className="mt-2 text-center text-xs text-stone-400">{t("auth.loginRequiredHint")}</p>}
+                {from.startsWith("/admin") && <p className="mt-2 text-center text-xs text-stone-400">{t("auth.loginRequiredHint")}</p>}
+                <div className="mt-4 text-center">
+                    <Button type="link" size="small" onClick={() => navigate("/", { replace: true })}>
+                        {t("auth.backToHome")}
+                    </Button>
+                </div>
             </div>
         </main>
     );

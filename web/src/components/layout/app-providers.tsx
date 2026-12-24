@@ -47,7 +47,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
         const onUnauthorized = () => {
             const { clearSession } = useUserStore.getState();
             clearSession();
-            if (!window.location.pathname.startsWith("/login")) {
+            if (window.location.pathname.startsWith("/admin")) {
                 window.location.assign(`/login?from=${encodeURIComponent(window.location.pathname)}`);
             }
         };

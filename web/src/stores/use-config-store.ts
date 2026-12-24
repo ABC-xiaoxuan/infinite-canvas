@@ -279,9 +279,11 @@ export function useEffectiveConfig() {
 /** Push the whole config to the storage server (last-write-wins), debounced while the user edits. */
 let configPushTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleConfigPush() {
+    if (!useUserStore.getState().user) return;
     if (configPushTimer) clearTimeout(configPushTimer);
     configPushTimer = setTimeout(() => {
         configPushTimer = null;
+        if (!useUserStore.getState().user) return;
         const { config } = useConfigStore.getState();
         void serverFetch("/api/config", serverJsonInit("PUT", { config })).catch(() => {
             // Keep the local value; the next change will retry the upload.
