@@ -36,6 +36,8 @@ type AssetStore = {
     cleanupImages: (extra?: unknown) => void;
     /** Pull server assets once after login; server version wins when newer. */
     syncFromServer: () => Promise<void>;
+    /** Clear local assets and persisted storage (used on logout or switching accounts). */
+    resetLocalState: () => Promise<void>;
 };
 
 // 卡片用缩略图渲染，自定义封面（远程地址或单独上传的封面）保持原样。
@@ -147,6 +149,14 @@ export const useAssetStore = create<AssetStore>()(
                     await cleanupUnusedImages({ assets: get().assets, projects: useCanvasStore.getState().projects, extra });
                     await cleanupUnusedMedia({ assets: get().assets, projects: useCanvasStore.getState().projects, extra });
                 }, 0);
+            },
+            resetLocalState: async () => {
+                set({ assets: [] });
+                try {
+                    await localForageStorage.removeItem(ASSET_STORE_KEY);
+                } catch {
+                    // Ignore storage errors.
+                }
             },
         }),
         {

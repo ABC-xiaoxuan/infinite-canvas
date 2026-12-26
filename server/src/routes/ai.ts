@@ -1,9 +1,11 @@
 import http from "node:http";
 import https from "node:https";
+import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { Hono } from "hono";
 
 import { db } from "../db";
+import { getGlobalModelConfig, MANAGED_KEY_PLACEHOLDER, type StoredChannel } from "../lib/global-config";
 import type { AuthUser } from "../middleware/auth";
 
 export const aiRoutes = new Hono<{ Variables: { user: AuthUser } }>();
@@ -11,16 +13,7 @@ export const aiRoutes = new Hono<{ Variables: { user: AuthUser } }>();
 const AI_TIMEOUT_MS = 10 * 60_000;
 const MAX_REDIRECTS = 5;
 
-type StoredChannel = {
-    id?: string;
-    name?: string;
-    baseUrl?: string;
-    apiKey?: string;
-    apiFormat?: string;
-    models?: Array<{ name?: string; capability?: string }>;
-};
-
-function storedChannels(userId: string): StoredChannel[] {
+function userOwnChannels(userId: string): StoredChannel[] {
     const row = db.prepare("SELECT data FROM configs WHERE user_id = ?").get(userId) as { data: string } | undefined;
     if (!row) return [];
     try {
@@ -29,6 +22,20 @@ function storedChannels(userId: string): StoredChannel[] {
     } catch {
         return [];
     }
+}
+
+function resolveProxyChannels(user: AuthUser): StoredChannel[] {
+    const globalChannels = getGlobalModelConfig().config?.channels || [];
+    if (user.role !== "admin") return globalChannels;
+    const seen = new Set(globalChannels.map((ch) => ch.id));
+    const merged = [...globalChannels];
+    for (const ch of userOwnChannels(user.id)) {
+        if (ch && !seen.has(ch.id)) {
+            seen.add(ch.id);
+            merged.push(ch);
+        }
+    }
+    return merged;
 }
 
 function originKey(baseUrl: string) {
@@ -40,14 +47,59 @@ function originKey(baseUrl: string) {
     }
 }
 
+function isPrivateOrInternalHost(hostname: string): boolean {
+    const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+    if (!clean) return true;
+    if (clean === "localhost" || clean.endsWith(".localhost") || clean.endsWith(".local") || clean.endsWith(".internal")) return true;
+
+    const ipVersion = isIP(clean);
+    if (ipVersion === 4) {
+        const parts = clean.split(".").map((n) => Number(n));
+        if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+        const [a, b] = parts;
+        if (a === 0 || a === 10 || a === 127) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        return false;
+    }
+    if (ipVersion === 6) {
+        if (clean === "::" || clean === "::1") return true;
+        if (clean.startsWith("fc") || clean.startsWith("fd") || clean.startsWith("fe80")) return true;
+        if (clean.startsWith("::ffff:")) {
+            return isPrivateOrInternalHost(clean.slice("::ffff:".length));
+        }
+        return false;
+    }
+    return false;
+}
+
 function extractRequestKey(headers: Headers, target: URL) {
     const auth = headers.get("authorization") || "";
     const bearer = auth.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-    if (bearer) return bearer;
-    return (headers.get("x-goog-api-key") || target.searchParams.get("key") || "").trim();
+    const raw = bearer || (headers.get("x-goog-api-key") || target.searchParams.get("key") || "").trim();
+    return raw === MANAGED_KEY_PLACEHOLDER ? "" : raw;
 }
 
-function extractRequestModel(body: Buffer | undefined, contentType: string) {
+function stripPlaceholderCredential(headers: Headers, target: URL) {
+    const auth = headers.get("authorization") || "";
+    const bearer = auth.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+    if (bearer === MANAGED_KEY_PLACEHOLDER) headers.delete("authorization");
+    if ((headers.get("x-goog-api-key") || "").trim() === MANAGED_KEY_PLACEHOLDER) headers.delete("x-goog-api-key");
+    if ((target.searchParams.get("key") || "").trim() === MANAGED_KEY_PLACEHOLDER) target.searchParams.delete("key");
+}
+
+function extractRequestModel(target: URL, body: Buffer | undefined, contentType: string) {
+    // 1. Gemini REST path: /v1beta/models/{model}:generateContent
+    const pathMatch = target.pathname.match(/\/models\/([^/:]+)(?::[a-zA-Z]+)?$/);
+    if (pathMatch?.[1]) {
+        try {
+            return decodeURIComponent(pathMatch[1]).trim();
+        } catch {
+            return pathMatch[1].trim();
+        }
+    }
     if (!body || !body.byteLength) return "";
     const lower = contentType.toLowerCase();
     if (lower.includes("application/json")) {
@@ -66,15 +118,18 @@ function extractRequestModel(body: Buffer | undefined, contentType: string) {
     return "";
 }
 
-/** Find the caller's channel for the upstream host (disambiguating multi-key same-host channels) and inject its credential header(s). */
+/** Find the channel for the upstream host (disambiguating multi-key same-host channels) and inject its real credential header(s). */
 function injectCredential(headers: Headers, target: URL, channels: StoredChannel[], body?: Buffer) {
     const host = target.host.toLowerCase();
-    const matched = channels.filter((item) => originKey(item.baseUrl || "") === host && item.apiKey);
+    const matched = channels.filter((item) => originKey(item.baseUrl || "") === host && item.apiKey && item.apiKey !== MANAGED_KEY_PLACEHOLDER);
+    const reqKey = extractRequestKey(headers, target);
+    stripPlaceholderCredential(headers, target);
     if (!matched.length) return;
 
-    const reqKey = extractRequestKey(headers, target);
-    const reqModel = extractRequestModel(body, headers.get("content-type") || "");
+    const reqChannelId = (headers.get("x-canvas-channel-id") || "").trim();
+    const reqModel = extractRequestModel(target, body, headers.get("content-type") || "");
     const channel =
+        (reqChannelId ? matched.find((item) => item.id === reqChannelId) : undefined) ||
         (reqKey ? matched.find((item) => item.apiKey === reqKey) : undefined) ||
         (reqModel ? matched.find((item) => item.models?.some((m) => m.name === reqModel)) : undefined) ||
         matched[0];
@@ -82,11 +137,12 @@ function injectCredential(headers: Headers, target: URL, channels: StoredChannel
     if (!channel || !channel.apiKey) return;
     if ((channel.apiFormat || "openai") === "gemini") {
         headers.set("x-goog-api-key", channel.apiKey);
-        if (!target.searchParams.has("key")) target.searchParams.set("key", channel.apiKey);
+        target.searchParams.set("key", channel.apiKey);
     } else {
         headers.set("authorization", `Bearer ${channel.apiKey}`);
     }
     headers.delete("x-canvas-credential");
+    headers.delete("x-canvas-channel-id");
 }
 
 /**
@@ -99,6 +155,7 @@ function forwardUpstream(
     headers: Headers,
     body: Buffer | undefined,
     signal: AbortSignal,
+    allowedHosts: Set<string>,
     redirectCount = 0,
 ): Promise<http.IncomingMessage> {
     return new Promise((resolve, reject) => {
@@ -119,9 +176,19 @@ function forwardUpstream(
                 if ([301, 302, 303, 307, 308].includes(status) && location && redirectCount < MAX_REDIRECTS) {
                     res.resume();
                     const nextUrl = new URL(location, target);
+                    const nextHost = nextUrl.host.toLowerCase();
+                    if ((nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") || (!allowedHosts.has(nextHost) && isPrivateOrInternalHost(nextUrl.hostname))) {
+                        reject(new Error("redirect-not-allowed"));
+                        return;
+                    }
+                    const nextHeaders = new Headers(headers);
+                    if (nextHost !== target.host.toLowerCase()) {
+                        nextHeaders.delete("authorization");
+                        nextHeaders.delete("x-goog-api-key");
+                    }
                     const nextMethod = status === 303 ? "GET" : method;
                     const nextBody = status === 303 ? undefined : body;
-                    forwardUpstream(nextUrl, nextMethod, headers, nextBody, signal, redirectCount + 1).then(resolve, reject);
+                    forwardUpstream(nextUrl, nextMethod, nextHeaders, nextBody, signal, allowedHosts, redirectCount + 1).then(resolve, reject);
                     return;
                 }
                 res.setTimeout(AI_TIMEOUT_MS, () => {
@@ -161,6 +228,24 @@ aiRoutes.all("/proxy", async (c) => {
     }
     if (target.protocol !== "http:" && target.protocol !== "https:") return c.json({ ok: false, error: "invalid-target" }, 400);
 
+    const channels = resolveProxyChannels(user);
+    const allowedHosts = new Set(channels.map((ch) => originKey(ch.baseUrl || "")).filter(Boolean));
+    const targetHost = target.host.toLowerCase();
+    const isAllowedChannelHost = allowedHosts.has(targetHost);
+
+    // Block SSRF to private/loopback/metadata addresses unless explicitly configured by admin as a channel host.
+    if (!isAllowedChannelHost && isPrivateOrInternalHost(target.hostname)) {
+        return c.json({ ok: false, error: "host-not-allowed" }, 403);
+    }
+
+    // For non-admin members: POST/PUT/DELETE/PATCH must strictly target an admin-configured channel host.
+    // GET requests to external public CDNs (e.g. downloading generated video/audio files) are allowed without credentials.
+    if (user.role !== "admin" && !isAllowedChannelHost) {
+        if (!["GET", "HEAD"].includes(c.req.method)) {
+            return c.json({ ok: false, error: "host-not-allowed" }, 403);
+        }
+    }
+
     const headers = new Headers(c.req.raw.headers);
     headers.delete("host");
     headers.delete("cookie");
@@ -169,13 +254,28 @@ aiRoutes.all("/proxy", async (c) => {
     let body: Buffer | undefined;
     if (!["GET", "HEAD"].includes(c.req.method)) body = Buffer.from(await c.req.arrayBuffer());
 
-    const channels = storedChannels(user.id);
-    injectCredential(headers, target, channels, body);
+    if (isAllowedChannelHost) {
+        injectCredential(headers, target, channels, body);
+    } else if (user.role !== "admin") {
+        // Never forward credentials to third-party public CDN downloads.
+        headers.delete("authorization");
+        headers.delete("x-goog-api-key");
+        headers.delete("x-canvas-credential");
+        headers.delete("x-canvas-channel-id");
+        target.searchParams.delete("key");
+    } else {
+        stripPlaceholderCredential(headers, target);
+        headers.delete("x-canvas-credential");
+        headers.delete("x-canvas-channel-id");
+    }
 
     let upstream: http.IncomingMessage;
     try {
-        upstream = await forwardUpstream(target, c.req.method, headers, body, c.req.raw.signal);
-    } catch {
+        upstream = await forwardUpstream(target, c.req.method, headers, body, c.req.raw.signal, allowedHosts);
+    } catch (err) {
+        if (err instanceof Error && err.message === "redirect-not-allowed") {
+            return c.json({ ok: false, error: "host-not-allowed" }, 403);
+        }
         return c.json({ ok: false, error: "upstream-unreachable" }, 502);
     }
 

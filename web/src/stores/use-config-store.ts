@@ -68,6 +68,7 @@ export type ChannelCredentialsImportResult = {
 };
 
 export const CONFIG_STORE_KEY = "infinite-canvas:ai_config_store";
+export const MANAGED_KEY_PLACEHOLDER = "__server_managed__";
 const CHANNEL_MODEL_SEPARATOR = "::";
 const OPENAI_BASE_URL = "https://api.openai.com";
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
@@ -124,6 +125,10 @@ export const defaultConfig: AiConfig = {
 
 type ConfigStore = {
     config: AiConfig;
+    /** True when the current signed-in member receives channels/keys managed by admin on the server. */
+    managedByAdmin: boolean;
+    /** True when the server has at least one usable admin-configured global channel. */
+    hasGlobalChannels: boolean;
     isConfigOpen: boolean;
     configTab: ConfigTabKey;
     shouldPromptContinue: boolean;
@@ -133,6 +138,7 @@ type ConfigStore = {
     openConfigDialog: (shouldPromptContinue?: boolean, tab?: ConfigTabKey) => void;
     setConfigDialogOpen: (isOpen: boolean) => void;
     clearPromptContinue: () => void;
+    resetLocalConfig: () => void;
 };
 
 const VIDEO_KEYWORDS = ["video", "sora", "veo", "kling", "wan", "hailuo"];
@@ -201,6 +207,8 @@ export const useConfigStore = create<ConfigStore>()(
     persist(
         (set, get) => ({
             config: defaultConfig,
+            managedByAdmin: false,
+            hasGlobalChannels: false,
             isConfigOpen: false,
             configTab: "channels",
             shouldPromptContinue: false,
@@ -223,9 +231,32 @@ export const useConfigStore = create<ConfigStore>()(
                 return { status: result.status, channelName: result.channelName };
             },
             isAiConfigReady: (config, model) => isAiConfigReady(config, model),
-            openConfigDialog: (shouldPromptContinue = false, configTab = "channels") => set({ isConfigOpen: true, shouldPromptContinue, configTab }),
+            openConfigDialog: (shouldPromptContinue = false, configTab = "channels") => {
+                const user = useUserStore.getState().user;
+                const isMember = Boolean(user && user.role !== "admin");
+                const safeTab: ConfigTabKey = isMember && (configTab === "channels" || configTab === "local-proxy") ? "preferences" : configTab;
+                set({ isConfigOpen: true, shouldPromptContinue, configTab: safeTab });
+            },
             setConfigDialogOpen: (isConfigOpen) => set({ isConfigOpen }),
             clearPromptContinue: () => set({ shouldPromptContinue: false }),
+            resetLocalConfig: () => {
+                if (configPushTimer) {
+                    clearTimeout(configPushTimer);
+                    configPushTimer = null;
+                }
+                set({
+                    config: defaultConfig,
+                    managedByAdmin: false,
+                    hasGlobalChannels: false,
+                    isConfigOpen: false,
+                    shouldPromptContinue: false,
+                });
+                try {
+                    window.localStorage.removeItem(CONFIG_STORE_KEY);
+                } catch {
+                    // Ignore storage errors.
+                }
+            },
         }),
         {
             name: CONFIG_STORE_KEY,
@@ -291,15 +322,33 @@ function scheduleConfigPush() {
     }, 600);
 }
 
-/** Pull the server-side config once after login and apply it when newer than the local snapshot. */
+/** Pull the server-side config once after login (and apply admin-managed global channels for members). */
 export async function syncConfigFromServer() {
     try {
-        const data = await serverFetch<{ config: AiConfig | null }>("/api/config");
+        const data = await serverFetch<{ config: Partial<AiConfig> | null; managedByAdmin?: boolean; hasGlobalChannels?: boolean }>("/api/config");
+        const managedByAdmin = Boolean(data.managedByAdmin);
+        const hasGlobalChannels = Boolean(data.hasGlobalChannels);
         if (!data.config) {
-            scheduleConfigPush();
+            useConfigStore.setState({ managedByAdmin, hasGlobalChannels });
+            if (!managedByAdmin) scheduleConfigPush();
             return;
         }
-        useConfigStore.setState({ config: data.config });
+        const mergedRaw = { ...defaultConfig, ...data.config };
+        const channels = Array.isArray(data.config.channels) && data.config.channels.length ? normalizeChannels(mergedRaw) : managedByAdmin ? [] : normalizeChannels(mergedRaw);
+        const models = modelOptionsFromChannels(channels);
+        const normalized: AiConfig = {
+            ...mergedRaw,
+            channelMode: "local",
+            apiFormat: normalizeApiFormat(mergedRaw.apiFormat),
+            channels,
+            models,
+            imageModel: normalizeModelOptionValue(mergedRaw.imageModel || mergedRaw.model, channels),
+            videoModel: normalizeModelOptionValue(mergedRaw.videoModel, channels),
+            textModel: normalizeModelOptionValue(mergedRaw.textModel || mergedRaw.model, channels),
+            audioModel: normalizeModelOptionValue(mergedRaw.audioModel, channels),
+            proxyEnabled: managedByAdmin ? false : Boolean(mergedRaw.proxyEnabled),
+        };
+        useConfigStore.setState({ config: normalized, managedByAdmin, hasGlobalChannels });
     } catch {
         // Server unreachable: keep the local persisted config.
     }

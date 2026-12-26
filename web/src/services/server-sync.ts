@@ -190,6 +190,24 @@ export function serverFileIdFor(storageKey: string) {
     return serverFileIds.get(storageKey);
 }
 
+/** Cancel all pending debounced pushes and clear cached server file mappings (used on logout / account switch). */
+export async function clearServerSyncCaches() {
+    for (const timer of canvasPushTimers.values()) clearTimeout(timer);
+    canvasPushTimers.clear();
+    for (const timer of logPushTimers.values()) clearTimeout(timer);
+    logPushTimers.clear();
+    for (const timer of assetPushTimers.values()) clearTimeout(timer);
+    assetPushTimers.clear();
+    uploadInFlight.clear();
+    serverFileIds.clear();
+    fileMapLoaded = false;
+    try {
+        await fileMapStore.clear();
+    } catch {
+        // Ignore storage errors on logout.
+    }
+}
+
 /** Upload a blob for a local storageKey and remember the mapping (deduped per key). */
 const uploadInFlight = new Map<string, Promise<void>>();
 export function uploadFileForStorageKey(storageKey: string, getBlob: () => Promise<Blob | null>) {

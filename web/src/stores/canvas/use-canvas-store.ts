@@ -40,6 +40,8 @@ type CanvasStore = {
     updateProject: (id: string, patch: Partial<Pick<CanvasProject, "nodes" | "connections" | "chatSessions" | "activeChatId" | "backgroundMode" | "showImageInfo" | "viewport">>) => void;
     /** Pull server projects once after login and merge with local state (newer updatedAt wins per project). */
     syncFromServer: () => Promise<void>;
+    /** Clear local projects and persisted storage (used on logout or switching accounts). */
+    resetLocalState: () => Promise<void>;
 };
 
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
@@ -199,6 +201,19 @@ export const useCanvasStore = create<CanvasStore>()(
                     }
                 } catch {
                     // Server unreachable: keep the local canvas state.
+                }
+            },
+            resetLocalState: async () => {
+                if (saveTimer) {
+                    clearTimeout(saveTimer);
+                    saveTimer = null;
+                }
+                queuedPersistState = { projects: [], deletedProjects: [] };
+                set({ projects: [], deletedProjects: [] });
+                try {
+                    await localForageStorage.removeItem(CANVAS_STORE_KEY);
+                } catch {
+                    // Ignore storage errors.
                 }
             },
         }),

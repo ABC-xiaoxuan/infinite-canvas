@@ -6,6 +6,7 @@ import { Hono } from "hono";
 
 import { db } from "../db";
 import { listBackups, runBackup } from "../lib/backup";
+import { getGlobalModelConfig, saveGlobalModelConfig } from "../lib/global-config";
 import { hashPassword } from "../lib/hash";
 import { audit, deleteSetting, getSetting, setSetting } from "../lib/store";
 import { isUserExpired, type AuthUser } from "../middleware/auth";
@@ -407,6 +408,51 @@ function gcOrphanFiles() {
         void statSync;
     }
 }
+
+adminRoutes.get("/model-config", (c) => {
+    const { config, initialized } = getGlobalModelConfig();
+    return c.json({ ok: true, data: { config, initialized } });
+});
+
+adminRoutes.put("/model-config", async (c) => {
+    const admin = c.get("user") as AuthUser;
+    const body = await c.req.json<{ config?: Record<string, unknown> }>();
+    if (!body.config || typeof body.config !== "object" || !Array.isArray(body.config.channels)) {
+        return c.json({ ok: false, error: "invalid-config" }, 400);
+    }
+    const saved = saveGlobalModelConfig(body.config);
+    // Keep admin's own config row aligned so legacy helpers also see the latest channels.
+    const adminRow = db.prepare("SELECT data FROM configs WHERE user_id = ?").get(admin.id) as { data: string } | undefined;
+    let adminPersonal: Record<string, unknown> = {};
+    if (adminRow) {
+        try {
+            adminPersonal = JSON.parse(adminRow.data) as Record<string, unknown>;
+        } catch {
+            adminPersonal = {};
+        }
+    }
+    const first = saved.channels[0];
+    const mergedAdmin = {
+        ...adminPersonal,
+        channels: saved.channels,
+        baseUrl: first?.baseUrl || "",
+        apiKey: first?.apiKey || "",
+        apiFormat: first?.apiFormat || "openai",
+        imageModel: saved.imageModel,
+        videoModel: saved.videoModel,
+        textModel: saved.textModel,
+        audioModel: saved.audioModel,
+        model: saved.imageModel || saved.textModel || "",
+    };
+    db.prepare(
+        `INSERT INTO configs (user_id, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+    ).run(admin.id, JSON.stringify(mergedAdmin), saved.updatedAt);
+
+    const modelCount = saved.channels.reduce((sum, ch) => sum + ch.models.length, 0);
+    audit(admin.username, "admin_update_global_model_config", "global", `channels:${saved.channels.length};models:${modelCount}`);
+    return c.json({ ok: true, data: { config: saved, initialized: true } });
+});
 
 adminRoutes.get("/invite-code", (c) => {
     return c.json({ ok: true, data: { inviteCode: getSetting("invite_code") } });

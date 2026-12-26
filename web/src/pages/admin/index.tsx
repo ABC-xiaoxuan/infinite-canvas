@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import dayjs, { type Dayjs } from "dayjs";
 import {
     App,
@@ -27,6 +28,7 @@ import type { ColumnsType } from "antd/es/table";
 import { Copy, Download, KeyRound, LogOut, MoreHorizontal, Pencil, RefreshCw, Search, Shield, Trash2, UserPlus, Users, Wand2 } from "lucide-react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
+import { AdminModelConfigTab } from "@/pages/admin/admin-model-config-tab";
 import { serverFetch, serverJsonInit } from "@/services/api/server-client";
 
 type AdminUser = {
@@ -416,13 +418,12 @@ function AdminUsersTab() {
             ),
         },
         {
-            title: "模型配置",
-            dataIndex: "hasConfig",
-            key: "hasConfig",
-            width: 96,
-            render: (hasConfig?: boolean) => (
-                <Tag color={hasConfig ? "blue" : "default"} className="m-0">
-                    {hasConfig ? "已分配" : "未配置"}
+            title: "模型渠道",
+            key: "globalModel",
+            width: 112,
+            render: () => (
+                <Tag color="blue" className="m-0">
+                    全局共享
                 </Tag>
             ),
         },
@@ -1188,8 +1189,13 @@ function AdminAuditTab() {
 
 export default function AdminPage() {
     const { t } = useTranslation();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const tabParam = searchParams.get("tab") || "users";
+    const validTabs = new Set(["users", "models", "usage", "ai-usage", "audit"]);
+    const activeTab = validTabs.has(tabParam) ? tabParam : "users";
     const items = [
         { key: "users", label: t("admin.users.title"), children: <AdminUsersTab /> },
+        { key: "models", label: "模型与渠道", children: <AdminModelConfigTab /> },
         { key: "usage", label: t("admin.usage.title"), children: <AdminUsageTab /> },
         { key: "ai-usage", label: t("admin.ai.title"), children: <AdminAiUsageTab /> },
         { key: "audit", label: t("admin.audit.title"), children: <AdminAuditTab /> },
@@ -1201,7 +1207,16 @@ export default function AdminPage() {
                     <h1 className="text-2xl font-semibold tracking-tight text-foreground">{t("admin.title")}</h1>
                     <p className="mt-1.5 text-sm text-muted-foreground">{t("admin.description")}</p>
                 </div>
-                <Tabs items={items} />
+                <Tabs
+                    activeKey={activeTab}
+                    onChange={(key) => {
+                        const next = new URLSearchParams(searchParams);
+                        if (key === "users") next.delete("tab");
+                        else next.set("tab", key);
+                        setSearchParams(next, { replace: true });
+                    }}
+                    items={items}
+                />
             </div>
         </main>
     );

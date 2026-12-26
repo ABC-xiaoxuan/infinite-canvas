@@ -73,6 +73,7 @@ import {
     useConfigStore,
     useEffectiveConfig,
 } from "@/stores/use-config-store";
+import { useUserStore } from "@/stores/use-user-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { placeSingleShotOnCanvas, placeSuiteOnCanvas } from "@/pages/ecom/canvas-bridge";
 import { ShotEditModal } from "@/pages/ecom/components/shot-edit-modal";
@@ -126,6 +127,8 @@ export default function EcomSuitePage() {
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const updateConfig = useConfigStore((state) => state.updateConfig);
+    const user = useUserStore((state) => state.user);
+    const isManagedMember = Boolean(user && user.role !== "admin");
     const projects = useCanvasStore((state) => state.projects);
 
     const [stage, setStage] = useState<EcomStage>("input");
@@ -405,7 +408,11 @@ export default function EcomSuitePage() {
     const ensureModelsReady = (kind: "text" | "image") => {
         const targetModel = kind === "text" ? activeTextModel : activeImageModel;
         if (isAiConfigReady(aiConfig, targetModel)) return true;
-        message.warning(kind === "text" ? "请先在配置中设置可用的文本/多模态模型" : "请先在配置中设置可用的生图模型");
+        if (isManagedMember) {
+            message.warning(kind === "text" ? "管理员尚未配置可用的文本/多模态模型，请联系管理员在后台设置" : "管理员尚未配置可用的生图模型，请联系管理员在后台设置");
+            return false;
+        }
+        message.warning(kind === "text" ? "请先登录账号，或在配置中设置可用的文本/多模态模型" : "请先登录账号，或在配置中设置可用的生图模型");
         openConfigDialog(false, "channels");
         return false;
     };
@@ -1160,15 +1167,19 @@ export default function EcomSuitePage() {
                                         {/* 模型快速切换 */}
                                         <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
                                             <div className="flex items-center justify-between">
-                                                <span className="text-xs font-medium text-muted-foreground">模型渠道</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => openConfigDialog(false, "channels")}
-                                                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition hover:text-foreground"
-                                                >
-                                                    <Settings2 className="size-3" />
-                                                    管理渠道
-                                                </button>
+                                                <span className="text-xs font-medium text-muted-foreground">模型选择</span>
+                                                {isManagedMember ? (
+                                                    <span className="text-[11px] text-muted-foreground">由管理员统一配置</span>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openConfigDialog(false, "channels")}
+                                                        className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition hover:text-foreground"
+                                                    >
+                                                        <Settings2 className="size-3" />
+                                                        管理渠道
+                                                    </button>
+                                                )}
                                             </div>
                                             <div className="flex flex-col gap-1">
                                                 <span className="text-[11px] text-muted-foreground">分析 / 策划模型</span>
