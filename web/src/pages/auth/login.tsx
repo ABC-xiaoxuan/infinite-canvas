@@ -71,13 +71,13 @@ export default function LoginPage() {
 
     return (
         <main className="relative flex h-full items-center justify-center overflow-hidden bg-background px-4">
-            <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-primary/10 blur-3xl dark:bg-primary/15" />
+            <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-foreground/[0.04] blur-3xl dark:bg-white/[0.05]" />
 
             <div className="relative w-full max-w-[400px] rounded-3xl border border-border bg-card p-8 shadow-xl">
                 <div className="mb-7 flex flex-col items-center text-center">
-                    <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-[#1d1d1f] shadow-md dark:border dark:border-white/15 dark:bg-[#23262f]">
+                    <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-foreground text-background shadow-md">
                         <div
-                            className="size-7 bg-white"
+                            className="size-7 bg-current"
                             style={{ mask: "url(/logo.svg) center / contain no-repeat", WebkitMask: "url(/logo.svg) center / contain no-repeat" }}
                         />
                     </div>
@@ -105,7 +105,7 @@ export default function LoginPage() {
                         htmlType="submit"
                         block
                         loading={loading}
-                        className="mt-1 !h-11 !rounded-xl !border-0 !bg-[#1d1d1f] !text-white hover:!bg-black dark:!bg-[#f5f5f7] dark:!text-[#1d1d1f] dark:hover:!bg-white"
+                        className="mt-1 !h-11 !rounded-xl !border-0"
                     >
                         {mode === "setup" ? t("auth.setupAction") : mode === "register" ? t("auth.registerAction") : t("auth.loginAction")}
                     </Button>

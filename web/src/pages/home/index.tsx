@@ -1,19 +1,20 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { ArrowRight, ArrowUpRight, Clock, ImagePlus, Layers, Maximize2, Plus, ShoppingBag, Sparkles, Video } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
+import { ArrowRight, ArrowUpRight, Clock, ImagePlus, Layers, Maximize2, Plus, ShoppingBag, Sparkles, Upload, Video, X } from "lucide-react";
 import { App, Image, Select } from "antd";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
-import { createCanvasNode } from "@/lib/canvas/canvas-node-factory";
+import { createCanvasNode, imageMetadata } from "@/lib/canvas/canvas-node-factory";
+import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
 import { cn } from "@/lib/utils";
 import { loadHistorySnapshots, type EcomHistoryItem } from "@/pages/ecom/storage";
 import { formatRelativeTime } from "@/pages/ecom/utils";
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
-import { ensureImagePreview, getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
+import { ensureImagePreview, getImagePreviewRevision, previewUrlFor, subscribeImagePreviews, uploadImage } from "@/services/image-storage";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { CanvasNodeType } from "@/types/canvas";
+import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import i18n from "@/i18n";
 
 type ComposerMode = "canvas" | "ecom" | "image" | "video";
@@ -94,6 +95,50 @@ export default function IndexPage() {
     const [mode, setMode] = useState<ComposerMode>("canvas");
     const [prompt, setPrompt] = useState("");
     const [ratio, setRatio] = useState("3:4");
+    const [composerImages, setComposerImages] = useState<Array<{ id: string; file: File; previewUrl: string }>>([]);
+    const [composerDragActive, setComposerDragActive] = useState(false);
+    const [launching, setLaunching] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const composerImagesRef = useRef(composerImages);
+    composerImagesRef.current = composerImages;
+
+    useEffect(() => {
+        return () => {
+            composerImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+        };
+    }, []);
+
+    const appendComposerFiles = (files: FileList | File[] | null) => {
+        const valid = Array.from(files || []).filter((file) => file.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name));
+        if (!valid.length) return;
+        setComposerImages((prev) => {
+            const room = Math.max(0, 4 - prev.length);
+            if (!room) {
+                message.warning("首页快捷参考图最多添加 4 张，进入工作台后可继续添加更多");
+                return prev;
+            }
+            const next = valid.slice(0, room).map((file) => ({
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                file,
+                previewUrl: URL.createObjectURL(file),
+            }));
+            return [...prev, ...next];
+        });
+    };
+
+    const removeComposerImage = (id: string) => {
+        setComposerImages((prev) => {
+            const target = prev.find((item) => item.id === id);
+            if (target) URL.revokeObjectURL(target.previewUrl);
+            return prev.filter((item) => item.id !== id);
+        });
+    };
+
+    const handleComposerDrop = (e: DragEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        setComposerDragActive(false);
+        if (e.dataTransfer.files?.length) appendComposerFiles(e.dataTransfer.files);
+    };
 
     const [promptShowcase, setPromptShowcase] = useState<Prompt[]>([]);
     const [activeTag, setActiveTag] = useState<string>("全部");
@@ -191,34 +236,84 @@ export default function IndexPage() {
         return promptShowcase.filter((item) => item.tags.includes(activeTag));
     }, [promptShowcase, activeTag]);
 
-    const openNewCanvasWithPrompt = (seedPrompt: string, seedRatio?: string) => {
+    const openNewCanvasWithPrompt = async (seedPrompt: string, seedRatio?: string, seedFiles: File[] = []) => {
         const clean = seedPrompt.trim();
-        const title = clean ? clean.slice(0, 16) : t("canvas.defaultTitle", { count: projects.length + 1 });
+        const title = clean ? clean.slice(0, 16) : seedFiles.length ? seedFiles[0].name.replace(/\.[^.]+$/, "").slice(0, 16) : t("canvas.defaultTitle", { count: projects.length + 1 });
         const id = createProject(title);
+        const nodes: CanvasNodeData[] = [];
+        const connections: CanvasConnection[] = [];
+
+        if (seedFiles.length) {
+            for (let idx = 0; idx < seedFiles.length; idx += 1) {
+                const uploaded = await uploadImage(seedFiles[idx]);
+                const fitted = fitNodeSize(uploaded.width, uploaded.height, 300, 300);
+                const imgNode: CanvasNodeData = {
+                    ...createCanvasNode(
+                        CanvasNodeType.Image,
+                        { x: 220 + (idx % 2) * 340, y: 220 + Math.floor(idx / 2) * 340 },
+                        imageMetadata(uploaded),
+                    ),
+                    ...fitted,
+                };
+                nodes.push(imgNode);
+            }
+        }
+
         if (clean) {
-            const node = createCanvasNode(CanvasNodeType.Image, { x: 460, y: 300 }, { prompt: clean, size: seedRatio || ratio });
-            updateProject(id, { nodes: [node] });
+            const targetX = seedFiles.length ? 920 : 460;
+            const genNode = createCanvasNode(
+                CanvasNodeType.Image,
+                { x: targetX, y: 280 },
+                {
+                    prompt: clean,
+                    size: seedRatio || ratio,
+                    ...(seedFiles.length ? { generationType: "edit" } : {}),
+                },
+            );
+            nodes.push(genNode);
+            if (seedFiles.length) {
+                for (let idx = 0; idx < nodes.length - 1; idx += 1) {
+                    connections.push({
+                        id: `conn-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                        fromNodeId: nodes[idx].id,
+                        toNodeId: genNode.id,
+                    });
+                }
+            }
+        }
+
+        if (nodes.length) {
+            updateProject(id, { nodes, connections });
         }
         navigate(`/canvas/${id}`);
     };
 
-    const handleStartCreate = () => {
+    const handleStartCreate = async () => {
+        if (launching) return;
         const clean = prompt.trim();
+        const files = composerImages.map((item) => item.file);
         if (ratio) updateConfig("size", ratio);
 
         if (mode === "canvas") {
-            openNewCanvasWithPrompt(clean, ratio);
+            setLaunching(true);
+            try {
+                await openNewCanvasWithPrompt(clean, ratio, files);
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : "创建画布失败，请重试");
+            } finally {
+                setLaunching(false);
+            }
             return;
         }
         if (mode === "ecom") {
-            navigate("/ecom", { state: { prefillRequirement: clean, prefillSize: ratio } });
+            navigate("/ecom", { state: { prefillRequirement: clean, prefillSize: ratio, prefillFiles: files } });
             return;
         }
         if (mode === "image") {
-            navigate("/image", { state: { prefillPrompt: clean, prefillSize: ratio } });
+            navigate("/image", { state: { prefillPrompt: clean, prefillSize: ratio, prefillFiles: files } });
             return;
         }
-        navigate("/video", { state: { prefillPrompt: clean } });
+        navigate("/video", { state: { prefillPrompt: clean, prefillFiles: files } });
     };
 
     const activeModeMeta = COMPOSER_MODES.find((m) => m.key === mode) || COMPOSER_MODES[0];
@@ -232,7 +327,48 @@ export default function IndexPage() {
                         {user ? `${user.username}，开始今天的视觉创作` : "开始你的视觉创作"}
                     </h1>
 
-                    <div className="mt-6 w-full rounded-3xl border border-border bg-card p-3.5 text-left shadow-[0_12px_40px_-16px_rgba(0,0,0,0.12)] transition-colors focus-within:border-foreground/30 dark:shadow-[0_18px_48px_-18px_rgba(0,0,0,0.65)] sm:p-4">
+                    <div
+                        onDragOver={(e) => {
+                            e.preventDefault();
+                            if (!composerDragActive) setComposerDragActive(true);
+                        }}
+                        onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setComposerDragActive(false);
+                        }}
+                        onDrop={handleComposerDrop}
+                        className={cn(
+                            "mt-6 w-full rounded-3xl border bg-card p-3.5 text-left shadow-[0_12px_40px_-16px_rgba(0,0,0,0.12)] transition-colors focus-within:border-foreground/30 dark:shadow-[0_18px_48px_-18px_rgba(0,0,0,0.65)] sm:p-4",
+                            composerDragActive ? "border-foreground bg-secondary/40" : "border-border",
+                        )}
+                    >
+                        {composerImages.length > 0 ? (
+                            <div className="mb-2.5 flex flex-wrap items-center gap-2 px-1">
+                                {composerImages.map((img) => (
+                                    <div key={img.id} className="group/thumb relative size-14 overflow-hidden rounded-xl border border-border bg-secondary">
+                                        <img src={img.previewUrl} alt={img.file.name} className="size-full object-cover" />
+                                        <button
+                                            type="button"
+                                            onClick={() => removeComposerImage(img.id)}
+                                            aria-label="移除参考图"
+                                            className="absolute right-1 top-1 inline-flex size-4 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition group-hover/thumb:opacity-100"
+                                        >
+                                            <X className="size-2.5" />
+                                        </button>
+                                    </div>
+                                ))}
+                                {composerImages.length < 4 ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="inline-flex size-14 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground transition hover:border-foreground/40 hover:text-foreground"
+                                        title="继续添加参考图"
+                                    >
+                                        <Plus className="size-4" />
+                                    </button>
+                                ) : null}
+                            </div>
+                        ) : null}
+
                         <textarea
                             rows={3}
                             value={prompt}
@@ -240,11 +376,23 @@ export default function IndexPage() {
                             onKeyDown={(e) => {
                                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                                     e.preventDefault();
-                                    handleStartCreate();
+                                    void handleStartCreate();
                                 }
                             }}
-                            placeholder={activeModeMeta.placeholder}
+                            placeholder={composerDragActive ? "松开鼠标即可添加参考图..." : activeModeMeta.placeholder}
                             className="w-full resize-none bg-transparent px-2 py-1.5 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground/80 focus:outline-none"
+                        />
+
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => {
+                                if (e.target.files?.length) appendComposerFiles(e.target.files);
+                                e.target.value = "";
+                            }}
                         />
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-border/70 pt-3">
@@ -272,6 +420,15 @@ export default function IndexPage() {
                             </div>
 
                             <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => fileInputRef.current?.click()}
+                                    title="上传或拖入参考图（最多 4 张）"
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 text-xs text-muted-foreground transition hover:border-foreground/30 hover:text-foreground"
+                                >
+                                    <Upload className="size-3.5" />
+                                    <span className="hidden sm:inline">{composerImages.length ? `已选 ${composerImages.length} 张` : "参考图"}</span>
+                                </button>
                                 <Select
                                     size="small"
                                     value={ratio}
@@ -282,10 +439,11 @@ export default function IndexPage() {
                                 />
                                 <button
                                     type="button"
-                                    onClick={handleStartCreate}
-                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-4 text-xs font-semibold text-background transition hover:opacity-88 active:scale-[0.98]"
+                                    disabled={launching}
+                                    onClick={() => void handleStartCreate()}
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-4 text-xs font-semibold text-background transition hover:opacity-88 active:scale-[0.98] disabled:opacity-60"
                                 >
-                                    <span>开始创作</span>
+                                    <span>{launching ? "正在进入..." : "开始创作"}</span>
                                     <ArrowRight className="size-3.5" />
                                 </button>
                             </div>
@@ -296,7 +454,7 @@ export default function IndexPage() {
                     <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
                         <button
                             type="button"
-                            onClick={() => openNewCanvasWithPrompt("")}
+                            onClick={() => void openNewCanvasWithPrompt("")}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/60 px-3 py-1 transition hover:border-foreground/30 hover:text-foreground"
                         >
                             <Plus className="size-3" />
@@ -464,7 +622,7 @@ export default function IndexPage() {
                                             type="button"
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                openNewCanvasWithPrompt(item.prompt);
+                                                void openNewCanvasWithPrompt(item.prompt);
                                             }}
                                             className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-full border border-white/25 bg-black/45 px-2.5 py-1.5 text-[11px] font-medium text-white backdrop-blur-md transition hover:bg-black/65"
                                         >

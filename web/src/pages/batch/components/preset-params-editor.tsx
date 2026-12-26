@@ -11,7 +11,7 @@ const pct = (value: number) => Math.round(value * 100);
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
     return (
         <label className="flex items-center justify-between gap-3 text-sm">
-            <span className="shrink-0 text-stone-500 dark:text-stone-400">{label}</span>
+            <span className="shrink-0 text-muted-foreground">{label}</span>
             <div className="min-w-0">{children}</div>
         </label>
     );
@@ -20,7 +20,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function RectField({ label, value, onChange }: { label: string; value: NormRect; onChange: (value: NormRect) => void }) {
     return (
         <div className="space-y-1">
-            <div className="text-sm text-stone-500 dark:text-stone-400">{label}（%：左 / 上 / 宽 / 高）</div>
+            <div className="text-sm text-muted-foreground">{label}（%：左 / 上 / 宽 / 高）</div>
             <Space.Compact block>
                 {(["x", "y", "w", "h"] as const).map((key) => (
                     <InputNumber key={key} size="small" min={0} max={100} value={pct(value[key])} onChange={(next) => onChange({ ...value, [key]: (Number(next) || 0) / 100 })} className="!w-1/4" />
@@ -60,7 +60,7 @@ function SkuParams({ preset, onChange }: Props) {
             <RectField label="商品放置区" value={sku.productRect} onChange={(productRect) => set({ productRect })} />
             <RectField label="SKU 名称文字区" value={sku.textRect} onChange={(textRect) => set({ textRect })} />
             <div className="space-y-1">
-                <div className="flex items-center justify-between text-sm text-stone-500 dark:text-stone-400">
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
                     <span>模板装饰/遮挡区（不能盖住商品）</span>
                     <Button size="small" type="text" icon={<Plus className="size-3.5" />} onClick={() => set({ coverRects: [...sku.coverRects, { x: 0, y: 0, w: 0.2, h: 0.1 }] })} />
                 </div>
@@ -76,7 +76,7 @@ function SkuParams({ preset, onChange }: Props) {
             <Field label="商品压在模板上方">
                 <Switch size="small" checked={sku.productAboveTemplate} onChange={(productAboveTemplate) => set({ productAboveTemplate })} />
             </Field>
-            <div className="text-xs text-stone-400">关闭后模板盖在商品上（适合中间透明的 PNG 模板），会检测模板是否遮住商品主体。</div>
+            <div className="text-xs text-muted-foreground">关闭后模板盖在商品上（适合中间透明的 PNG 模板），会检测模板是否遮住商品主体。</div>
             <Field label="字号范围">
                 <Space.Compact>
                     <InputNumber size="small" min={8} max={200} value={sku.text.minFontSize} onChange={(value) => setText({ minFontSize: Number(value) || 12 })} />
@@ -118,7 +118,7 @@ function DimensionParams({ preset, onChange }: Props) {
     return (
         <>
             <div className="space-y-1">
-                <div className="flex items-center justify-between text-sm text-stone-500 dark:text-stone-400">
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
                     <span>标注项（部位 / 单位 / 位置）</span>
                     <Button size="small" type="text" icon={<Plus className="size-3.5" />} onClick={() => set({ items: [...dimension.items, { id: `d${Date.now()}`, label: "长", unit: "cm", side: "top", offset: 0 }] })} />
                 </div>
@@ -180,7 +180,7 @@ function SceneParams({ preset, onChange }: Props) {
                 />
             </Field>
             <div className="space-y-1">
-                <div className="text-sm text-stone-500 dark:text-stone-400">场景描述（每项一个背景）</div>
+                <div className="text-sm text-muted-foreground">场景描述（每项一个背景）</div>
                 <Select mode="tags" size="small" value={scene.scenes} onChange={(scenes) => set({ scenes })} className="w-full" tokenSeparators={["，", ","]} />
             </div>
             <Field label="输出比例">
@@ -199,7 +199,7 @@ function SceneParams({ preset, onChange }: Props) {
                 <Input size="small" value={scene.lighting} onChange={(event) => set({ lighting: event.target.value })} className="!w-40" />
             </Field>
             <div className="space-y-1">
-                <div className="text-sm text-stone-500 dark:text-stone-400">不允许出现的元素</div>
+                <div className="text-sm text-muted-foreground">不允许出现的元素</div>
                 <Input size="small" value={scene.forbidden} onChange={(event) => set({ forbidden: event.target.value })} />
             </div>
         </>

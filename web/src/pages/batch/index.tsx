@@ -621,7 +621,7 @@ function VariantCard({ variant, busy, onRetry, onDownload }: { variant: OutputVa
                 ) : variant.status === "failed" ? (
                     <div className="px-3 text-center text-sm text-red-500">{variant.error}</div>
                 ) : (
-                    <div className="text-sm text-stone-400">{variant.status === "running" ? "处理中…" : "等待中"}</div>
+                    <div className="text-sm text-muted-foreground">{variant.status === "running" ? "处理中…" : "等待中"}</div>
                 )}
             </div>
             <div className="space-y-1 p-2">
@@ -668,7 +668,7 @@ function SkuMappingTable({
         <div className="space-y-2">
             <div className="flex items-center gap-2 text-sm">
                 <span className="font-semibold">编号—原图—名称对应表</span>
-                <span className="text-stone-500">
+                <span className="text-muted-foreground">
                     图片 {inputs.length} 张 · 名称 {names.length} 行
                 </span>
                 {errors ? <Tag color="red" className="m-0">{errors} 处异常，修正后才能生成</Tag> : <Tag color="green" className="m-0">全部匹配</Tag>}
@@ -749,7 +749,7 @@ function DimensionTable({
         <div className="space-y-2">
             <div className="text-sm">
                 <span className="font-semibold">逐张尺寸数据</span>
-                <span className="ml-2 text-stone-500">数值只来自这里填写或参考文件导入；“偏移”用于单张微调标注线位置（像素，正数远离商品）。</span>
+                <span className="ml-2 text-muted-foreground">数值只来自这里填写或参考文件导入；“偏移”用于单张微调标注线位置（像素，正数远离商品）。</span>
             </div>
             <Table
                 size="small"

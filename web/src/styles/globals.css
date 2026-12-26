@@ -169,7 +169,7 @@
         }
         50% {
             background-position: 100% 50%;
-            filter: drop-shadow(0 12px 28px rgba(79, 70, 229, 0.14));
+            filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.14));
         }
     }
 

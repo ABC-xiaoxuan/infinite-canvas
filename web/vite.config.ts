@@ -54,6 +54,22 @@ export default defineConfig({
             "@": resolve(webDir, "src"),
         },
     },
+    build: {
+        chunkSizeWarningLimit: 1800,
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    if (!id.includes("node_modules")) return;
+                    if (id.includes("@codemirror") || id.includes("@uiw") || id.includes("@lezer") || id.includes("/codemirror/")) {
+                        return "vendor-codemirror";
+                    }
+                    if (id.includes("streamdown") || id.includes("shiki") || id.includes("micromark") || id.includes("mdast") || id.includes("hast") || id.includes("remark") || id.includes("rehype")) {
+                        return "vendor-markdown";
+                    }
+                },
+            },
+        },
+    },
     define: {
         __APP_VERSION__: JSON.stringify(localVersion),
         __APP_RELEASES__: JSON.stringify(parseChangelog(localChangelog)),

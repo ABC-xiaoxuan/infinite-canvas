@@ -274,13 +274,17 @@ export default function EcomSuitePage() {
                     applyWorkspaceState(draft.state);
                     setDraftSavedAt(draft.updatedAt);
                 }
-                const prefill = location.state as { prefillRequirement?: string; prefillSize?: string } | null;
+                const prefill = location.state as { prefillRequirement?: string; prefillSize?: string; prefillFiles?: File[] } | null;
                 if (prefill?.prefillRequirement) {
                     setRequirement(prefill.prefillRequirement);
                     setStage("input");
                 }
                 if (prefill?.prefillSize) {
                     setSize(prefill.prefillSize);
+                }
+                if (prefill?.prefillFiles?.length) {
+                    addFiles(prefill.prefillFiles, "product");
+                    setStage("input");
                 }
                 setHistoryItems(history);
                 hydratedRef.current = true;
