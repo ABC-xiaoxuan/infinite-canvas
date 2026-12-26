@@ -23,7 +23,7 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDraw
     const isAdminPage = pathname.startsWith("/admin");
 
     return (
-        <Drawer title={t("topNav.navigation")} placement="left" size={268} open={open} onClose={onClose} className="md:hidden">
+        <Drawer title={t("topNav.navigation")} placement="left" width={268} open={open} onClose={onClose} rootClassName="md:hidden">
             <div className="space-y-1">
                 <Link
                     to="/"
