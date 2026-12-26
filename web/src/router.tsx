@@ -2,6 +2,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Outlet } from "react-router-dom";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
+import { AppErrorBoundary, RouteErrorFallback } from "@/components/layout/app-error-boundary";
 import { AuthGate } from "@/components/layout/auth-gate";
 import UserLayout from "@/layouts/user-layout";
 import HomePage from "@/pages/home";
@@ -29,11 +30,16 @@ function RouteFallback() {
 }
 
 function withSuspense(node: ReactNode) {
-    return <Suspense fallback={<RouteFallback />}>{node}</Suspense>;
+    return (
+        <AppErrorBoundary compact>
+            <Suspense fallback={<RouteFallback />}>{node}</Suspense>
+        </AppErrorBoundary>
+    );
 }
 
 export const router = createBrowserRouter([
     {
+        errorElement: <RouteErrorFallback />,
         element: (
             <AuthGate>
                 <UserLayout>
@@ -43,20 +49,20 @@ export const router = createBrowserRouter([
             </AuthGate>
         ),
         children: [
-            { path: "/", element: <HomePage /> },
-            { path: "/image", element: withSuspense(<ImagePage />) },
-            { path: "/video", element: withSuspense(<VideoPage />) },
-            { path: "/batch", element: withSuspense(<BatchPage />) },
-            { path: "/suites", element: withSuspense(<SuitesPlazaPage />) },
-            { path: "/ecom", element: withSuspense(<EcomSuitePage />) },
-            { path: "/assets", element: withSuspense(<AssetsPage />) },
-            { path: "/prompts", element: withSuspense(<PromptsPage />) },
-            { path: "/canvas", element: withSuspense(<CanvasPage />) },
-            { path: "/canvas/:id", element: withSuspense(<CanvasProjectPage />) },
-            { path: "/config", element: withSuspense(<ConfigPage />) },
-            { path: "/admin", element: withSuspense(<AdminPage />) },
+            { path: "/", element: withSuspense(<HomePage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/image", element: withSuspense(<ImagePage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/video", element: withSuspense(<VideoPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/batch", element: withSuspense(<BatchPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/suites", element: withSuspense(<SuitesPlazaPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/ecom", element: withSuspense(<EcomSuitePage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/assets", element: withSuspense(<AssetsPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/prompts", element: withSuspense(<PromptsPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/canvas", element: withSuspense(<CanvasPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/canvas/:id", element: withSuspense(<CanvasProjectPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/config", element: withSuspense(<ConfigPage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/admin", element: withSuspense(<AdminPage />), errorElement: <RouteErrorFallback compact /> },
         ],
     },
-    { path: "/login", element: withSuspense(<LoginPage />) },
-    { path: "*", element: withSuspense(<NotFound />) },
+    { path: "/login", element: withSuspense(<LoginPage />), errorElement: <RouteErrorFallback /> },
+    { path: "*", element: withSuspense(<NotFound />), errorElement: <RouteErrorFallback /> },
 ]);

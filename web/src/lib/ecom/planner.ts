@@ -335,3 +335,74 @@ export async function generateShotImage(
     }
     throw lastError instanceof Error ? lastError : new Error("生成失败");
 }
+
+/** 对已生成的单张商品套图执行「一键修图」（以当前成品图为主参考，附带首张商品实拍真值图锁定外观）。 */
+export async function retouchShotImage(
+    shot: PlannedShot,
+    retouchPrompt: string,
+    ctx: {
+        aiConfig: AiConfig;
+        productImages: EcomInputImage[];
+        preferredResolution?: "2k";
+    },
+    signal?: AbortSignal,
+) {
+    if (!shot.blob) throw new Error("该分镜尚未生成图片，请先生成后再修图");
+    const shotFile = new File([shot.blob], `${shot.id}.png`, { type: shot.blob.type || "image/png" });
+    const references: Array<{ id: string; name: string; type: string; dataUrl: string }> = [
+        {
+            id: `shot-${shot.id}`,
+            name: shotFile.name,
+            type: "image/jpeg",
+            dataUrl: await compressImageForApi(shotFile),
+        },
+    ];
+    const primaryProduct = ctx.productImages[0];
+    if (primaryProduct) {
+        references.push({
+            id: primaryProduct.id,
+            name: primaryProduct.file.name,
+            type: "image/jpeg",
+            dataUrl: await compressImageForApi(primaryProduct.file),
+        });
+    }
+
+    const fullPrompt = [
+        primaryProduct
+            ? "参考图说明：第 1 张为当前待精修的成品图，请直接在该图基础上执行修图；第 2 张为原商品实拍真值图，仅用于核对商品本体结构与标识确保不走样。"
+            : "参考图说明：第 1 张为当前待精修的成品图，请直接在该图基础上执行修图并严格保留商品本体一致。",
+        retouchPrompt,
+    ].join("\n\n");
+
+    const imageModel = ctx.aiConfig.imageModel || ctx.aiConfig.model;
+    const effectiveConfig: AiConfig = {
+        ...ctx.aiConfig,
+        model: imageModel,
+        size: shot.size,
+        count: "1",
+        ...(ctx.preferredResolution ? { resolution: ctx.preferredResolution } : {}),
+    };
+
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
+        if (signal?.aborted) throw new Error("请求已取消");
+        try {
+            const images = await requestEdit(effectiveConfig, fullPrompt, references, { signal });
+            const first = images[0];
+            if (!first?.dataUrl) throw new Error("修图接口没有返回图片");
+            const blob = await (await fetch(first.dataUrl)).blob();
+            const bitmap = await createImageBitmap(blob);
+            const width = bitmap.width;
+            const height = bitmap.height;
+            bitmap.close();
+            return { blob, url: URL.createObjectURL(blob), width, height };
+        } catch (error) {
+            lastError = error;
+            if (signal?.aborted || attempt >= MAX_TRANSIENT_RETRIES || !isTransientGatewayError(error)) {
+                throw error;
+            }
+            await sleepWithAbort(TRANSIENT_RETRY_DELAY_MS, signal);
+        }
+    }
+    throw lastError instanceof Error ? lastError : new Error("一键修图失败");
+}

@@ -4,6 +4,7 @@ import {
     App,
     Button,
     Checkbox,
+    Dropdown,
     Empty,
     Image,
     Input,
@@ -64,7 +65,8 @@ import {
     type ShotRole,
     type SuiteKind,
 } from "@/lib/ecom/catalog";
-import { generateShotImage, planEcomSuite, type EcomInputImage, type PlannedShot } from "@/lib/ecom/planner";
+import { generateShotImage, planEcomSuite, retouchShotImage, type EcomInputImage, type PlannedShot } from "@/lib/ecom/planner";
+import { QUICK_RETOUCH_PRESETS, type QuickRetouchPreset } from "@/lib/quick-retouch";
 import type { SuiteDetail } from "@/services/api/ecom";
 import {
     modelOptionLabel,
@@ -162,6 +164,7 @@ export default function EcomSuitePage() {
     const [editingShotId, setEditingShotId] = useState<string | null>(null);
 
     const [placingShotId, setPlacingShotId] = useState<string | null>(null);
+    const [retouchingShots, setRetouchingShots] = useState<Record<string, string>>({});
     const [canvasModalOpen, setCanvasModalOpen] = useState(false);
     const [canvasTarget, setCanvasTarget] = useState<string>("new");
     const [placingSuite, setPlacingSuite] = useState(false);
@@ -612,6 +615,46 @@ export default function EcomSuitePage() {
     const regenerateOne = async (shot: PlannedShot) => {
         if (busy) return;
         await executeShots([shot]);
+    };
+
+    const handleQuickRetouchShot = async (shot: PlannedShot, preset: QuickRetouchPreset) => {
+        if (busy || !shot.blob || retouchingShots[shot.id]) return;
+        if (!ensureModelsReady("image")) return;
+
+        setRetouchingShots((prev) => ({ ...prev, [shot.id]: preset.label }));
+        try {
+            const result = await retouchShotImage(shot, preset.prompt, {
+                aiConfig,
+                productImages,
+                preferredResolution: preset.preferredResolution,
+            });
+            if (shot.url) URL.revokeObjectURL(shot.url);
+            updateShot(shot.id, {
+                status: "success",
+                blob: result.blob,
+                url: result.url,
+                width: result.width,
+                height: result.height,
+                error: undefined,
+            });
+            message.success(`「${shot.displayName}」已完成「${preset.label}」`);
+            window.setTimeout(() => {
+                if (!latestStateRef.current) return;
+                void saveHistorySnapshot({ ...latestStateRef.current, stage: "done" })
+                    .then(() => loadHistorySnapshots())
+                    .then((items) => setHistoryItems(items))
+                    .catch(() => {});
+            }, 120);
+        } catch (error) {
+            const errText = error instanceof Error ? error.message : "一键修图失败";
+            message.error(`「${shot.displayName}」${preset.label}失败：${errText}`);
+        } finally {
+            setRetouchingShots((prev) => {
+                const next = { ...prev };
+                delete next[shot.id];
+                return next;
+            });
+        }
     };
 
     const handleSaveEditedShot = (shotId: string, patch: Partial<PlannedShot>, regenerate: boolean) => {
@@ -1756,6 +1799,12 @@ export default function EcomSuitePage() {
                                                                             {shot.width}×{shot.height} · {shot.size}
                                                                         </span>
                                                                     ) : null}
+                                                                    {retouchingShots[shot.id] ? (
+                                                                        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/55 text-xs font-medium text-white backdrop-blur-xs">
+                                                                            <Spin />
+                                                                            <span>正在「{retouchingShots[shot.id]}」…</span>
+                                                                        </div>
+                                                                    ) : null}
                                                                 </>
                                                             ) : shot.status === "running" ? (
                                                                 <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
@@ -1810,25 +1859,52 @@ export default function EcomSuitePage() {
                                                             )}
                                                         </div>
 
-                                                        {/* 卡片底栏：进画布 + 改词重绘 + 原词重绘 + 下载 */}
-                                                        <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-card/60 px-2.5 py-2">
-                                                            <Button
-                                                                size="small"
-                                                                type="primary"
-                                                                icon={<Maximize2 className="size-3.5" />}
-                                                                loading={placingShotId === shot.id}
-                                                                disabled={shot.status !== "success" || !shot.blob || Boolean(placingShotId)}
-                                                                onClick={() => void editSingleInCanvas(shot)}
-                                                            >
-                                                                进画布精修
-                                                            </Button>
+                                                        {/* 卡片底栏：进画布 + 一键修图 + 改词重绘 + 原词重绘 + 下载 */}
+                                                        <div className="flex items-center justify-between gap-1.5 border-t border-border/70 bg-card/60 px-2.5 py-2">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <Button
+                                                                    size="small"
+                                                                    type="primary"
+                                                                    icon={<Maximize2 className="size-3.5" />}
+                                                                    loading={placingShotId === shot.id}
+                                                                    disabled={shot.status !== "success" || !shot.blob || Boolean(placingShotId) || Boolean(retouchingShots[shot.id])}
+                                                                    onClick={() => void editSingleInCanvas(shot)}
+                                                                >
+                                                                    进画布
+                                                                </Button>
+                                                                <Dropdown
+                                                                    trigger={["click"]}
+                                                                    disabled={busy || shot.status !== "success" || !shot.blob || Boolean(retouchingShots[shot.id])}
+                                                                    menu={{
+                                                                        items: QUICK_RETOUCH_PRESETS.map((preset) => ({
+                                                                            key: preset.id,
+                                                                            label: (
+                                                                                <div className="max-w-[220px] py-0.5">
+                                                                                    <div className="text-xs font-semibold text-foreground">{preset.label}</div>
+                                                                                    <div className="text-[11px] leading-4 text-muted-foreground">{preset.shortDesc}</div>
+                                                                                </div>
+                                                                            ),
+                                                                            onClick: () => void handleQuickRetouchShot(shot, preset),
+                                                                        })),
+                                                                    }}
+                                                                >
+                                                                    <Button
+                                                                        size="small"
+                                                                        icon={<Wand2 className="size-3.5" />}
+                                                                        loading={Boolean(retouchingShots[shot.id])}
+                                                                        disabled={busy || shot.status !== "success" || !shot.blob}
+                                                                    >
+                                                                        一键修图
+                                                                    </Button>
+                                                                </Dropdown>
+                                                            </div>
                                                             <div className="flex items-center gap-0.5">
                                                                 <Tooltip title="编辑文案/提示词并重绘">
                                                                     <Button
                                                                         size="small"
                                                                         type="text"
                                                                         icon={<Pencil className="size-3.5" />}
-                                                                        disabled={busy}
+                                                                        disabled={busy || Boolean(retouchingShots[shot.id])}
                                                                         onClick={() => setEditingShotId(shot.id)}
                                                                     />
                                                                 </Tooltip>
@@ -1837,7 +1913,7 @@ export default function EcomSuitePage() {
                                                                         size="small"
                                                                         type="text"
                                                                         icon={<RefreshCw className="size-3.5" />}
-                                                                        disabled={busy}
+                                                                        disabled={busy || Boolean(retouchingShots[shot.id])}
                                                                         onClick={() => void regenerateOne(shot)}
                                                                     />
                                                                 </Tooltip>
@@ -1846,7 +1922,7 @@ export default function EcomSuitePage() {
                                                                         size="small"
                                                                         type="text"
                                                                         icon={<Download className="size-3.5" />}
-                                                                        disabled={shot.status !== "success" || !shot.blob}
+                                                                        disabled={shot.status !== "success" || !shot.blob || Boolean(retouchingShots[shot.id])}
                                                                         onClick={() => downloadOne(shot)}
                                                                     />
                                                                 </Tooltip>

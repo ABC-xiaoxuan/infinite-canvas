@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { App, Modal, Segmented, Tooltip } from "antd";
-import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Settings2, Trash2, Ungroup, Upload, Video } from "lucide-react";
+import { App, Input, Modal, Popover, Segmented, Tooltip } from "antd";
+import { ArrowRight, Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Settings2, Trash2, Ungroup, Upload, Video, Wand2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
 import { formatBytes, getDataUrlByteSize } from "@/lib/image-utils";
+import { buildCustomRetouchPrompt, QUICK_RETOUCH_PRESETS } from "@/lib/quick-retouch";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "@/types/canvas";
@@ -31,6 +32,7 @@ type CanvasNodeHoverToolbarProps = {
     onSplit: (node: CanvasNodeData) => void;
     onUpscale: (node: CanvasNodeData) => void;
     onSuperResolve: (node: CanvasNodeData) => void;
+    onQuickRetouch?: (node: CanvasNodeData, params: { label: string; prompt: string; preferredResolution?: "2k" }) => void;
     onAngle: (node: CanvasNodeData) => void;
     onViewImage: (node: CanvasNodeData) => void;
     onReversePrompt: (node: CanvasNodeData) => void;
@@ -69,6 +71,7 @@ export function CanvasNodeHoverToolbar({
     onSplit,
     onUpscale,
     onSuperResolve,
+    onQuickRetouch,
     onAngle,
     onViewImage,
     onReversePrompt,
@@ -83,6 +86,8 @@ export function CanvasNodeHoverToolbar({
     const [draftImageToolIds, setDraftImageToolIds] = useState<ImageQuickToolId[]>(defaultImageQuickToolIds);
     const [draftShowImageToolLabels, setDraftShowImageToolLabels] = useState(false);
     const [imageToolSettingsOpen, setImageToolSettingsOpen] = useState(false);
+    const [retouchOpen, setRetouchOpen] = useState(false);
+    const [customRetouchText, setCustomRetouchText] = useState("");
     const { message } = App.useApp();
     const { t } = useTranslation();
     const copyText = useCopyText();
@@ -102,6 +107,8 @@ export function CanvasNodeHoverToolbar({
 
     useEffect(() => {
         setImageToolSettingsOpen(false);
+        setRetouchOpen(false);
+        setCustomRetouchText("");
     }, [node?.id]);
 
     if (!node) return null;
@@ -182,6 +189,68 @@ export function CanvasNodeHoverToolbar({
         closeImageToolSettings();
     };
 
+    const runQuickRetouchPreset = (label: string, prompt: string, preferredResolution?: "2k") => {
+        if (!onQuickRetouch) return;
+        setRetouchOpen(false);
+        setCustomRetouchText("");
+        onQuickRetouch(activeNode, { label, prompt, preferredResolution });
+    };
+
+    const submitCustomRetouch = () => {
+        const clean = customRetouchText.trim();
+        if (!clean || !onQuickRetouch) return;
+        runQuickRetouchPreset(clean.slice(0, 12), buildCustomRetouchPrompt(clean));
+    };
+
+    const quickRetouchContent = (
+        <div
+            className="w-[296px] space-y-2 p-0.5"
+            data-canvas-shortcuts-ignore
+            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+        >
+            <div className="flex items-center justify-between px-1">
+                <span className="text-xs font-semibold text-foreground">一键修图</span>
+                <span className="text-[11px] text-muted-foreground">保留原图，自动连线生成</span>
+            </div>
+            <div className="space-y-1">
+                {QUICK_RETOUCH_PRESETS.map((preset) => (
+                    <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => runQuickRetouchPreset(preset.label, preset.prompt, preset.preferredResolution)}
+                        className="flex w-full cursor-pointer flex-col gap-0.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-accent"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-foreground">{preset.label}</span>
+                            <ArrowRight className="size-3.5 text-muted-foreground" />
+                        </div>
+                        <span className="text-[11px] leading-4 text-muted-foreground">{preset.shortDesc}</span>
+                    </button>
+                ))}
+            </div>
+            <div className="border-t border-border pt-2">
+                <div className="flex items-center gap-1.5">
+                    <Input
+                        size="small"
+                        value={customRetouchText}
+                        onChange={(e) => setCustomRetouchText(e.target.value)}
+                        onPressEnter={submitCustomRetouch}
+                        placeholder="或输入一句修图指令，回车即修..."
+                    />
+                    <button
+                        type="button"
+                        disabled={!customRetouchText.trim()}
+                        onClick={submitCustomRetouch}
+                        className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-foreground px-2.5 text-[11px] font-semibold text-background transition hover:opacity-90 disabled:opacity-40"
+                    >
+                        修图
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+
     return (
         <>
             <div
@@ -190,11 +259,39 @@ export function CanvasNodeHoverToolbar({
                 style={{ left, top }}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {
-                    if (!imageToolSettingsOpen) onLeave();
+                    if (!imageToolSettingsOpen && !retouchOpen) onLeave();
                 }}
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
             >
+                {hasImage && onQuickRetouch ? (
+                    <Popover
+                        open={retouchOpen}
+                        onOpenChange={(open) => {
+                            setRetouchOpen(open);
+                            if (open) onKeep(activeNode.id);
+                        }}
+                        trigger="click"
+                        placement="topLeft"
+                        content={quickRetouchContent}
+                    >
+                        <button
+                            type="button"
+                            className="group relative flex h-12 cursor-pointer items-center whitespace-nowrap pl-2 pr-1.5"
+                            aria-label="一键修图"
+                            title="一键纯白底 / AI 高清修复 / 去字去水印 / 棚拍提亮 / 换高级场景"
+                        >
+                            <span
+                                className={`flex h-8.5 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition ${
+                                    retouchOpen ? "bg-[#111113] text-white" : "bg-[#18181b] text-white hover:bg-[#27272a]"
+                                }`}
+                            >
+                                <Wand2 className="size-3.5" />
+                                <span>一键修图</span>
+                            </span>
+                        </button>
+                    </Popover>
+                ) : null}
                 {toolbarTools.map((tool) => (
                     <ToolbarAction key={tool.id} {...tool} showLabel={isImage ? showImageToolLabels : true} />
                 ))}
