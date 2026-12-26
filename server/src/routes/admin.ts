@@ -8,6 +8,14 @@ import { db } from "../db";
 import { listBackups, runBackup } from "../lib/backup";
 import { getGlobalModelConfig, saveGlobalModelConfig } from "../lib/global-config";
 import { hashPassword } from "../lib/hash";
+import {
+    buildPriceMap,
+    estimateCostForModel,
+    getModelPricingConfig,
+    listKnownModels,
+    roundCurrency,
+    saveModelPricingConfig,
+} from "../lib/model-pricing";
 import { audit, deleteSetting, getSetting, setSetting } from "../lib/store";
 import {
     beijingDayKey,
@@ -537,6 +545,37 @@ adminRoutes.put("/ai-limit", async (c) => {
     return c.json({ ok: true, data: { dailyLimit: saved, dayKey: beijingDayKey() } });
 });
 
+adminRoutes.get("/model-pricing", (c) => {
+    return c.json({
+        ok: true,
+        data: {
+            pricing: getModelPricingConfig(),
+            knownModels: listKnownModels(),
+        },
+    });
+});
+
+adminRoutes.put("/model-pricing", async (c) => {
+    const body = await c.req.json<{ currency?: string; items?: unknown[] }>();
+    if (!body || !Array.isArray(body.items)) {
+        return c.json({ ok: false, error: "invalid-pricing" }, 400);
+    }
+    const saved = saveModelPricingConfig(body);
+    audit(
+        (c.get("user") as AuthUser).username,
+        "admin_update_model_pricing",
+        "global",
+        `currency:${saved.currency};models:${saved.items.length}`,
+    );
+    return c.json({
+        ok: true,
+        data: {
+            pricing: saved,
+            knownModels: listKnownModels(),
+        },
+    });
+});
+
 adminRoutes.get("/ai-usage", (c) => {
     const rangeParam = (c.req.query("range") || "7d").toLowerCase();
     const range = ["today", "7d", "30d", "all"].includes(rangeParam) ? rangeParam : "7d";
@@ -547,6 +586,8 @@ adminRoutes.get("/ai-usage", (c) => {
     const whereArgs = startDay ? [startDay] : [];
     const joinFilter = startDay ? "AND a.day_key >= ?" : "";
     const globalDailyLimit = getGlobalDailyAiLimit();
+    const pricing = getModelPricingConfig();
+    const priceMap = buildPriceMap(pricing);
 
     const summaryRow = db
         .prepare(
@@ -580,7 +621,50 @@ adminRoutes.get("/ai-usage", (c) => {
         .prepare("SELECT COUNT(*) AS n FROM ai_usage WHERE day_key = ? AND counted = 1 AND status < 400")
         .get(todayKey) as { n: number };
 
-    const byDay = db
+    // Calculate today's estimated cost grouped by model.
+    const todayModelRows = db
+        .prepare(
+            `SELECT model,
+                COUNT(*) AS successCalls,
+                COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
+                COALESCE(SUM(completion_tokens), 0) AS completionTokens,
+                COALESCE(SUM(total_tokens), 0) AS totalTokens
+             FROM ai_usage
+             WHERE day_key = ? AND counted = 1 AND status < 400
+             GROUP BY model`,
+        )
+        .all(todayKey) as Array<{ model: string; successCalls: number; promptTokens: number; completionTokens: number; totalTokens: number }>;
+    let todayEstimatedCost = 0;
+    for (const row of todayModelRows) {
+        const est = estimateCostForModel(priceMap, row.model, row.successCalls, row.promptTokens, row.completionTokens, row.totalTokens);
+        todayEstimatedCost += est.cost;
+    }
+    todayEstimatedCost = roundCurrency(todayEstimatedCost);
+
+    // Day-level cost breakdown
+    const dayModelRows = db
+        .prepare(
+            `SELECT day_key AS dayKey, model,
+                COUNT(*) AS successCalls,
+                COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
+                COALESCE(SUM(completion_tokens), 0) AS completionTokens,
+                COALESCE(SUM(total_tokens), 0) AS totalTokens
+             FROM ai_usage
+             ${whereClause ? `${whereClause} AND day_key != '' AND counted = 1 AND status < 400` : "WHERE day_key != '' AND counted = 1 AND status < 400"}
+             GROUP BY day_key, model`,
+        )
+        .all(...whereArgs) as Array<{ dayKey: string; model: string; successCalls: number; promptTokens: number; completionTokens: number; totalTokens: number }>;
+    const dayCostMap = new Map<string, { cost: number; pricedCalls: number; unpricedCalls: number }>();
+    for (const row of dayModelRows) {
+        const est = estimateCostForModel(priceMap, row.model, row.successCalls, row.promptTokens, row.completionTokens, row.totalTokens);
+        const acc = dayCostMap.get(row.dayKey) || { cost: 0, pricedCalls: 0, unpricedCalls: 0 };
+        acc.cost = roundCurrency(acc.cost + est.cost);
+        if (est.priced) acc.pricedCalls += row.successCalls;
+        else acc.unpricedCalls += row.successCalls;
+        dayCostMap.set(row.dayKey, acc);
+    }
+
+    const byDayRaw = db
         .prepare(
             `SELECT
                 day_key AS dayKey,
@@ -608,27 +692,39 @@ adminRoutes.get("/ai-usage", (c) => {
         responseBytes: number;
     }>;
 
-    const byModel = db
+    const byDay = byDayRaw.map((row) => {
+        const cInfo = dayCostMap.get(row.dayKey) || { cost: 0, pricedCalls: 0, unpricedCalls: 0 };
+        return {
+            ...row,
+            estimatedCost: cInfo.cost,
+            pricedCalls: cInfo.pricedCalls,
+            unpricedCalls: cInfo.unpricedCalls,
+        };
+    });
+
+    const byModelRaw = db
         .prepare(
             `SELECT
+                model AS rawModel,
                 CASE WHEN model = '' THEN '(未细分模型 / 历史记录)' ELSE model END AS model,
                 MAX(channel_name) AS channelName,
                 MAX(capability) AS capability,
                 COALESCE(SUM(CASE WHEN counted = 1 THEN 1 ELSE 0 END), 0) AS calls,
                 COALESCE(SUM(CASE WHEN counted = 1 AND status < 400 THEN 1 ELSE 0 END), 0) AS successCalls,
                 COALESCE(SUM(CASE WHEN counted = 1 AND status >= 400 THEN 1 ELSE 0 END), 0) AS failedCalls,
-                COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
-                COALESCE(SUM(completion_tokens), 0) AS completionTokens,
-                COALESCE(SUM(total_tokens), 0) AS totalTokens,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status < 400 THEN prompt_tokens ELSE 0 END), 0) AS promptTokens,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status < 400 THEN completion_tokens ELSE 0 END), 0) AS completionTokens,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status < 400 THEN total_tokens ELSE 0 END), 0) AS totalTokens,
                 COALESCE(SUM(request_bytes), 0) AS requestBytes,
                 COALESCE(SUM(response_bytes), 0) AS responseBytes
             FROM ai_usage
             ${whereClause ? `${whereClause} AND counted = 1` : "WHERE counted = 1"}
-            GROUP BY CASE WHEN model = '' THEN '(未细分模型 / 历史记录)' ELSE model END
+            GROUP BY model
             ORDER BY calls DESC, totalTokens DESC
             LIMIT 50`,
         )
         .all(...whereArgs) as Array<{
+        rawModel: string;
         model: string;
         channelName: string;
         capability: string;
@@ -641,6 +737,46 @@ adminRoutes.get("/ai-usage", (c) => {
         requestBytes: number;
         responseBytes: number;
     }>;
+
+    let rangeEstimatedCost = 0;
+    let rangePricedCalls = 0;
+    let rangeUnpricedCalls = 0;
+    const byModel = byModelRaw.map(({ rawModel, ...rest }) => {
+        const est = estimateCostForModel(priceMap, rawModel, rest.successCalls, rest.promptTokens, rest.completionTokens, rest.totalTokens);
+        rangeEstimatedCost = roundCurrency(rangeEstimatedCost + est.cost);
+        if (est.priced) rangePricedCalls += rest.successCalls;
+        else rangeUnpricedCalls += rest.successCalls;
+        return {
+            ...rest,
+            rawModel,
+            priced: est.priced,
+            estimatedCost: est.cost,
+            priceEntry: est.entry,
+        };
+    });
+
+    // Per-user cost breakdown
+    const userModelRows = db
+        .prepare(
+            `SELECT user_id AS userId, model,
+                COUNT(*) AS successCalls,
+                COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
+                COALESCE(SUM(completion_tokens), 0) AS completionTokens,
+                COALESCE(SUM(total_tokens), 0) AS totalTokens
+             FROM ai_usage
+             ${whereClause ? `${whereClause} AND counted = 1 AND status < 400` : "WHERE counted = 1 AND status < 400"}
+             GROUP BY user_id, model`,
+        )
+        .all(...whereArgs) as Array<{ userId: string; model: string; successCalls: number; promptTokens: number; completionTokens: number; totalTokens: number }>;
+    const userCostMap = new Map<string, { cost: number; pricedCalls: number; unpricedCalls: number }>();
+    for (const row of userModelRows) {
+        const est = estimateCostForModel(priceMap, row.model, row.successCalls, row.promptTokens, row.completionTokens, row.totalTokens);
+        const acc = userCostMap.get(row.userId) || { cost: 0, pricedCalls: 0, unpricedCalls: 0 };
+        acc.cost = roundCurrency(acc.cost + est.cost);
+        if (est.priced) acc.pricedCalls += row.successCalls;
+        else acc.unpricedCalls += row.successCalls;
+        userCostMap.set(row.userId, acc);
+    }
 
     const perUserRows = db
         .prepare(
@@ -700,12 +836,16 @@ adminRoutes.get("/ai-usage", (c) => {
 
     const perUser = perUserRows.map((row) => {
         const resolved = resolveEffectiveLimit(row.role, row.dailyAiLimit, globalDailyLimit);
+        const cInfo = userCostMap.get(row.id) || { cost: 0, pricedCalls: 0, unpricedCalls: 0 };
         return {
             ...row,
             todayCalls: todayByUser.get(row.id) || 0,
             effectiveDailyLimit: resolved.unlimited ? 0 : resolved.limit,
             limitSource: resolved.source,
             topModel: topModelMap.get(row.id) || "",
+            estimatedCost: cInfo.cost,
+            pricedCalls: cInfo.pricedCalls,
+            unpricedCalls: cInfo.unpricedCalls,
         };
     });
 
@@ -728,13 +868,26 @@ adminRoutes.get("/ai-usage", (c) => {
         responseBytes: number;
     }>;
 
+    const totalSuccessForCoverage = rangePricedCalls + rangeUnpricedCalls;
+    const pricingCoveragePct = totalSuccessForCoverage > 0 ? Math.round((rangePricedCalls / totalSuccessForCoverage) * 100) : 0;
+
     return c.json({
         ok: true,
         data: {
             range,
             dayKey: todayKey,
             globalDailyLimit,
-            summary: { ...summaryRow, todayCalls: todayCallsRow.n },
+            pricing,
+            knownModels: listKnownModels(),
+            summary: {
+                ...summaryRow,
+                todayCalls: todayCallsRow.n,
+                estimatedCost: rangeEstimatedCost,
+                todayEstimatedCost,
+                pricedCalls: rangePricedCalls,
+                unpricedCalls: rangeUnpricedCalls,
+                pricingCoveragePct,
+            },
             byDay,
             byModel,
             perUser,
