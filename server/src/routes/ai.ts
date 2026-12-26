@@ -6,6 +6,14 @@ import { Hono } from "hono";
 
 import { db } from "../db";
 import { getGlobalModelConfig, MANAGED_KEY_PLACEHOLDER, type StoredChannel } from "../lib/global-config";
+import {
+    beijingDayKey,
+    extractTokenUsageFromJson,
+    getUserQuotaStatus,
+    inferRequestCapability,
+    isBillableAiRequest,
+    type TokenUsage,
+} from "../lib/usage-quota";
 import type { AuthUser } from "../middleware/auth";
 
 export const aiRoutes = new Hono<{ Variables: { user: AuthUser } }>();
@@ -119,22 +127,27 @@ function extractRequestModel(target: URL, body: Buffer | undefined, contentType:
 }
 
 /** Find the channel for the upstream host (disambiguating multi-key same-host channels) and inject its real credential header(s). */
-function injectCredential(headers: Headers, target: URL, channels: StoredChannel[], body?: Buffer) {
+function injectCredential(
+    headers: Headers,
+    target: URL,
+    channels: StoredChannel[],
+    body?: Buffer,
+): { channel: StoredChannel | null; modelName: string } {
     const host = target.host.toLowerCase();
     const matched = channels.filter((item) => originKey(item.baseUrl || "") === host && item.apiKey && item.apiKey !== MANAGED_KEY_PLACEHOLDER);
     const reqKey = extractRequestKey(headers, target);
+    const reqModel = extractRequestModel(target, body, headers.get("content-type") || "");
     stripPlaceholderCredential(headers, target);
-    if (!matched.length) return;
+    if (!matched.length) return { channel: null, modelName: reqModel };
 
     const reqChannelId = (headers.get("x-canvas-channel-id") || "").trim();
-    const reqModel = extractRequestModel(target, body, headers.get("content-type") || "");
     const channel =
         (reqChannelId ? matched.find((item) => item.id === reqChannelId) : undefined) ||
         (reqKey ? matched.find((item) => item.apiKey === reqKey) : undefined) ||
         (reqModel ? matched.find((item) => item.models?.some((m) => m.name === reqModel)) : undefined) ||
         matched[0];
 
-    if (!channel || !channel.apiKey) return;
+    if (!channel || !channel.apiKey) return { channel: null, modelName: reqModel };
     if ((channel.apiFormat || "openai") === "gemini") {
         headers.set("x-goog-api-key", channel.apiKey);
         target.searchParams.set("key", channel.apiKey);
@@ -143,6 +156,46 @@ function injectCredential(headers: Headers, target: URL, channels: StoredChannel
     }
     headers.delete("x-canvas-credential");
     headers.delete("x-canvas-channel-id");
+    return { channel, modelName: reqModel };
+}
+
+function recordAiUsage(params: {
+    userId: string;
+    host: string;
+    method: string;
+    status: number;
+    requestBytes: number;
+    responseBytes: number;
+    model: string;
+    channelName: string;
+    capability: string;
+    tokens: TokenUsage;
+    counted: boolean;
+}) {
+    const now = new Date();
+    db.prepare(
+        `INSERT INTO ai_usage (
+            user_id, host, method, status, request_bytes, response_bytes,
+            model, channel_name, capability, prompt_tokens, completion_tokens, total_tokens,
+            counted, day_key, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+        params.userId,
+        params.host,
+        params.method,
+        params.status,
+        params.requestBytes,
+        params.responseBytes,
+        params.model,
+        params.channelName,
+        params.capability,
+        params.tokens.promptTokens,
+        params.tokens.completionTokens,
+        params.tokens.totalTokens,
+        params.counted ? 1 : 0,
+        beijingDayKey(now),
+        now.toISOString(),
+    );
 }
 
 /**
@@ -246,6 +299,24 @@ aiRoutes.all("/proxy", async (c) => {
         }
     }
 
+    const billable = isBillableAiRequest(c.req.method, target);
+    if (billable && user.role !== "admin") {
+        const quota = getUserQuotaStatus(user);
+        if (!quota.unlimited && quota.used >= quota.limit) {
+            return c.json(
+                {
+                    ok: false,
+                    error: {
+                        code: "daily-quota-exceeded",
+                        message: `今日 AI 调用次数已达上限（${quota.used}/${quota.limit}），请明天 00:00 后再试或联系管理员调整额度`,
+                    },
+                    quota,
+                },
+                429,
+            );
+        }
+    }
+
     const headers = new Headers(c.req.raw.headers);
     headers.delete("host");
     headers.delete("cookie");
@@ -254,8 +325,12 @@ aiRoutes.all("/proxy", async (c) => {
     let body: Buffer | undefined;
     if (!["GET", "HEAD"].includes(c.req.method)) body = Buffer.from(await c.req.arrayBuffer());
 
+    let matchedChannel: StoredChannel | null = null;
+    let modelName = "";
     if (isAllowedChannelHost) {
-        injectCredential(headers, target, channels, body);
+        const injected = injectCredential(headers, target, channels, body);
+        matchedChannel = injected.channel;
+        modelName = injected.modelName;
     } else if (user.role !== "admin") {
         // Never forward credentials to third-party public CDN downloads.
         headers.delete("authorization");
@@ -264,10 +339,15 @@ aiRoutes.all("/proxy", async (c) => {
         headers.delete("x-canvas-channel-id");
         target.searchParams.delete("key");
     } else {
+        modelName = extractRequestModel(target, body, headers.get("content-type") || "");
         stripPlaceholderCredential(headers, target);
         headers.delete("x-canvas-credential");
         headers.delete("x-canvas-channel-id");
     }
+
+    const channelModelCap = matchedChannel?.models?.find((m) => m.name === modelName)?.capability;
+    const capability = inferRequestCapability(channelModelCap, target, modelName);
+    const channelName = matchedChannel?.name || "";
 
     let upstream: http.IncomingMessage;
     try {
@@ -304,30 +384,108 @@ aiRoutes.all("/proxy", async (c) => {
             return c.json({ ok: false, error: "upstream-stream-interrupted" }, 502);
         }
 
-        db.prepare("INSERT INTO ai_usage (user_id, host, method, status, request_bytes, response_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-            user.id,
-            target.host,
-            c.req.method,
+        let tokens: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+        if (status < 400 && contentType.includes("json") && payload.byteLength > 0 && payload.byteLength < 2 * 1024 * 1024) {
+            try {
+                tokens = extractTokenUsageFromJson(JSON.parse(payload.toString("utf8")));
+            } catch {
+                // Ignore non-standard JSON responses.
+            }
+        }
+
+        recordAiUsage({
+            userId: user.id,
+            host: target.host,
+            method: c.req.method,
             status,
-            body?.byteLength || 0,
-            payload.byteLength,
-            new Date().toISOString(),
-        );
+            requestBytes: body?.byteLength || 0,
+            responseBytes: payload.byteLength,
+            model: modelName,
+            channelName,
+            capability,
+            tokens,
+            counted: billable,
+        });
         responseHeaders.set("content-length", String(payload.byteLength));
         return new Response(new Uint8Array(payload), { status, headers: responseHeaders });
     }
 
-    const responseBytes = Number(upstream.headers["content-length"] || 0);
-    db.prepare("INSERT INTO ai_usage (user_id, host, method, status, request_bytes, response_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-        user.id,
-        target.host,
-        c.req.method,
-        status,
-        body?.byteLength || 0,
-        responseBytes,
-        new Date().toISOString(),
-    );
+    // Stream SSE transparently while passively inspecting lines for OpenAI/Gemini usage metadata.
+    const decoder = new TextDecoder();
+    let lineBuffer = "";
+    let streamedBytes = 0;
+    let streamTokens: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    let recorded = false;
+
+    const finalizeStreamUsage = () => {
+        if (recorded) return;
+        recorded = true;
+        try {
+            recordAiUsage({
+                userId: user.id,
+                host: target.host,
+                method: c.req.method,
+                status,
+                requestBytes: body?.byteLength || 0,
+                responseBytes: streamedBytes || Number(upstream.headers["content-length"] || 0),
+                model: modelName,
+                channelName,
+                capability,
+                tokens: streamTokens,
+                counted: billable,
+            });
+        } catch {
+            // Never crash the response stream on telemetry errors.
+        }
+    };
+
+    const inspectLines = (text: string) => {
+        lineBuffer += text;
+        const lines = lineBuffer.split(/\r?\n/);
+        lineBuffer = lines.pop() || "";
+        // Guard against unbounded single-line buffers on malformed streams.
+        if (lineBuffer.length > 65_536) lineBuffer = "";
+        for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const jsonText = line.slice(5).trim();
+            if (!jsonText || jsonText === "[DONE]" || !jsonText.startsWith("{")) continue;
+            if (!jsonText.includes("usage")) continue;
+            try {
+                const parsed = extractTokenUsageFromJson(JSON.parse(jsonText));
+                if (parsed.totalTokens > 0 || parsed.promptTokens > 0 || parsed.completionTokens > 0) {
+                    streamTokens = parsed;
+                }
+            } catch {
+                // Ignore malformed chunks.
+            }
+        }
+    };
 
     const webStream = Readable.toWeb(upstream) as ReadableStream<Uint8Array>;
-    return new Response(webStream, { status, headers: responseHeaders });
+    const meteredStream = webStream.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+                streamedBytes += chunk.byteLength;
+                try {
+                    inspectLines(decoder.decode(chunk, { stream: true }));
+                } catch {
+                    // Ignore decode errors.
+                }
+                controller.enqueue(chunk);
+            },
+            flush() {
+                try {
+                    const tail = decoder.decode();
+                    if (tail) inspectLines(`${tail}\n`);
+                } catch {
+                    // Ignore tail decode errors.
+                }
+                finalizeStreamUsage();
+            },
+        }),
+    );
+
+    c.req.raw.signal.addEventListener("abort", finalizeStreamUsage, { once: true });
+    return new Response(meteredStream, { status, headers: responseHeaders });
 });

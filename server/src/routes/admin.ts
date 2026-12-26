@@ -9,6 +9,14 @@ import { listBackups, runBackup } from "../lib/backup";
 import { getGlobalModelConfig, saveGlobalModelConfig } from "../lib/global-config";
 import { hashPassword } from "../lib/hash";
 import { audit, deleteSetting, getSetting, setSetting } from "../lib/store";
+import {
+    beijingDayKey,
+    beijingDayKeyOffset,
+    getGlobalDailyAiLimit,
+    parseUserDailyAiLimit,
+    resolveEffectiveLimit,
+    setGlobalDailyAiLimit,
+} from "../lib/usage-quota";
 import { isUserExpired, type AuthUser } from "../middleware/auth";
 
 export const adminRoutes = new Hono<{ Variables: { user: AuthUser } }>();
@@ -21,6 +29,7 @@ type UserRow = {
     note: string;
     expires_at: string | null;
     last_login_at: string | null;
+    daily_ai_limit: number | null;
     created_at: string;
 };
 
@@ -73,49 +82,73 @@ function copyAdminConfigToUser(adminId: string, targetUserId: string): boolean {
 
 adminRoutes.get("/users", (c) => {
     const nowIso = new Date().toISOString();
+    const todayKey = beijingDayKey();
+    const globalLimit = getGlobalDailyAiLimit();
     const rows = db
-        .prepare("SELECT id, username, role, disabled, note, expires_at, last_login_at, created_at FROM users ORDER BY created_at ASC")
+        .prepare("SELECT id, username, role, disabled, note, expires_at, last_login_at, daily_ai_limit, created_at FROM users ORDER BY created_at ASC")
         .all() as UserRow[];
     const counts = db.prepare("SELECT user_id, COUNT(*) AS projects FROM canvas_projects WHERE deleted_at IS NULL GROUP BY user_id").all() as Array<{ user_id: string; projects: number }>;
     const configRows = db.prepare("SELECT user_id FROM configs").all() as Array<{ user_id: string }>;
+    const todayRows = db
+        .prepare("SELECT user_id, COUNT(*) AS n FROM ai_usage WHERE day_key = ? AND counted = 1 AND status < 400 GROUP BY user_id")
+        .all(todayKey) as Array<{ user_id: string; n: number }>;
     const projectMap = new Map(counts.map((row) => [row.user_id, row.projects]));
     const configSet = new Set(configRows.map((row) => row.user_id));
-    const users = rows.map((row) => ({
-        id: row.id,
-        username: row.username,
-        role: row.role,
-        disabled: Boolean(row.disabled),
-        note: row.note || "",
-        expiresAt: row.expires_at,
-        expired: isUserExpired(row.expires_at, nowIso),
-        lastLoginAt: row.last_login_at,
-        createdAt: row.created_at,
-        projects: projectMap.get(row.id) || 0,
-        hasConfig: configSet.has(row.id),
-    }));
-    return c.json({ ok: true, data: { users } });
+    const todayMap = new Map(todayRows.map((row) => [row.user_id, row.n]));
+    const users = rows.map((row) => {
+        const resolved = resolveEffectiveLimit(row.role, row.daily_ai_limit, globalLimit);
+        return {
+            id: row.id,
+            username: row.username,
+            role: row.role,
+            disabled: Boolean(row.disabled),
+            note: row.note || "",
+            expiresAt: row.expires_at,
+            expired: isUserExpired(row.expires_at, nowIso),
+            lastLoginAt: row.last_login_at,
+            dailyAiLimit: row.daily_ai_limit,
+            effectiveDailyLimit: resolved.unlimited ? 0 : resolved.limit,
+            limitSource: resolved.source,
+            todayAiCalls: todayMap.get(row.id) || 0,
+            createdAt: row.created_at,
+            projects: projectMap.get(row.id) || 0,
+            hasConfig: configSet.has(row.id),
+        };
+    });
+    return c.json({ ok: true, data: { users, globalDailyLimit: globalLimit, dayKey: todayKey } });
 });
 
 adminRoutes.post("/users", async (c) => {
-    const body = await c.req.json<{ username?: string; password?: string; role?: string; note?: string; expiresAt?: string | null; copyConfig?: boolean }>();
+    const body = await c.req.json<{
+        username?: string;
+        password?: string;
+        role?: string;
+        note?: string;
+        expiresAt?: string | null;
+        dailyAiLimit?: number | null;
+        copyConfig?: boolean;
+    }>();
     const username = body.username?.trim() || "";
     const password = body.password || "";
     if (!USERNAME_RE.test(username)) return c.json({ ok: false, error: "invalid-username" }, 400);
     if (password.length < 6) return c.json({ ok: false, error: "invalid-password" }, 400);
     const parsedExpiry = parseExpiresAt(body.expiresAt);
     if (!parsedExpiry.ok) return c.json({ ok: false, error: "invalid-expires-at" }, 400);
+    const parsedLimit = parseUserDailyAiLimit(body.dailyAiLimit);
+    if (!parsedLimit.ok) return c.json({ ok: false, error: "invalid-daily-limit" }, 400);
     const role = body.role === "admin" ? "admin" : "user";
     const note = normalizeNote(body.note);
     if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(username)) return c.json({ ok: false, error: "username-taken" }, 409);
     const admin = c.get("user") as AuthUser;
     const newId = crypto.randomUUID();
-    db.prepare("INSERT INTO users (id, username, password_hash, role, note, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    db.prepare("INSERT INTO users (id, username, password_hash, role, note, expires_at, daily_ai_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
         newId,
         username,
         hashPassword(password),
         role,
         note,
         parsedExpiry.value,
+        parsedLimit.value,
         new Date().toISOString(),
     );
     const configCopied = body.copyConfig !== false ? copyAdminConfigToUser(admin.id, newId) : false;
@@ -123,9 +156,9 @@ adminRoutes.post("/users", async (c) => {
         admin.username,
         "admin_create_user",
         username,
-        `role:${role};configCopied:${configCopied}${parsedExpiry.value ? `;expires:${parsedExpiry.value}` : ""}`,
+        `role:${role};configCopied:${configCopied}${parsedExpiry.value ? `;expires:${parsedExpiry.value}` : ""}${parsedLimit.value !== null ? `;dailyLimit:${parsedLimit.value}` : ""}`,
     );
-    return c.json({ ok: true, data: { id: newId, username, role, note, expiresAt: parsedExpiry.value, configCopied } }, 201);
+    return c.json({ ok: true, data: { id: newId, username, role, note, expiresAt: parsedExpiry.value, dailyAiLimit: parsedLimit.value, configCopied } }, 201);
 });
 
 adminRoutes.post("/users/batch", async (c) => {
@@ -134,6 +167,7 @@ adminRoutes.post("/users/batch", async (c) => {
         role?: string;
         copyConfig?: boolean;
         expiresAt?: string | null;
+        dailyAiLimit?: number | null;
     }>();
     const rawItems = Array.isArray(body.items) ? body.items : [];
     if (rawItems.length < 1 || rawItems.length > 100) {
@@ -141,6 +175,8 @@ adminRoutes.post("/users/batch", async (c) => {
     }
     const parsedExpiry = parseExpiresAt(body.expiresAt);
     if (!parsedExpiry.ok) return c.json({ ok: false, error: "invalid-expires-at" }, 400);
+    const parsedLimit = parseUserDailyAiLimit(body.dailyAiLimit);
+    if (!parsedLimit.ok) return c.json({ ok: false, error: "invalid-daily-limit" }, 400);
     const role = body.role === "admin" ? "admin" : "user";
     const shouldCopyConfig = body.copyConfig !== false;
 
@@ -186,18 +222,18 @@ adminRoutes.post("/users/batch", async (c) => {
         : undefined;
     const now = new Date().toISOString();
     const insertUser = db.prepare(
-        "INSERT INTO users (id, username, password_hash, role, note, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, username, password_hash, role, note, expires_at, daily_ai_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
     const upsertConfig = db.prepare(
         `INSERT INTO configs (user_id, data, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
     );
 
-    const created: Array<{ id: string; username: string; password: string; role: string; note: string; expiresAt: string | null; configCopied: boolean }> = [];
+    const created: Array<{ id: string; username: string; password: string; role: string; note: string; expiresAt: string | null; dailyAiLimit: number | null; configCopied: boolean }> = [];
     const tx = db.transaction(() => {
         for (const item of prepared) {
             const newId = crypto.randomUUID();
-            insertUser.run(newId, item.username, hashPassword(item.password), role, item.note, parsedExpiry.value, now);
+            insertUser.run(newId, item.username, hashPassword(item.password), role, item.note, parsedExpiry.value, parsedLimit.value, now);
             let configCopied = false;
             if (adminConfigRow) {
                 upsertConfig.run(newId, adminConfigRow.data, now);
@@ -210,6 +246,7 @@ adminRoutes.post("/users/batch", async (c) => {
                 role,
                 note: item.note,
                 expiresAt: parsedExpiry.value,
+                dailyAiLimit: parsedLimit.value,
                 configCopied,
             });
         }
@@ -220,22 +257,24 @@ adminRoutes.post("/users/batch", async (c) => {
         admin.username,
         "admin_batch_create_users",
         `${created.length} users`,
-        `role:${role};names:${created.slice(0, 5).map((u) => u.username).join(",")}${created.length > 5 ? "..." : ""}`,
+        `role:${role};names:${created.slice(0, 5).map((u) => u.username).join(",")}${created.length > 5 ? "..." : ""}${parsedLimit.value !== null ? `;dailyLimit:${parsedLimit.value}` : ""}`,
     );
     return c.json({ ok: true, data: { created } }, 201);
 });
 
 adminRoutes.patch("/users/:id", async (c) => {
     const id = c.req.param("id");
-    const target = db.prepare("SELECT id, username, role, disabled, expires_at FROM users WHERE id = ?").get(id) as
-        | { id: string; username: string; role: string; disabled: number; expires_at: string | null }
+    const target = db.prepare("SELECT id, username, role, disabled, note, expires_at, daily_ai_limit FROM users WHERE id = ?").get(id) as
+        | { id: string; username: string; role: string; disabled: number; note: string; expires_at: string | null; daily_ai_limit: number | null }
         | undefined;
     if (!target) return c.json({ ok: false, error: "not-found" }, 404);
-    const body = await c.req.json<{ note?: string; expiresAt?: string | null }>();
+    const body = await c.req.json<{ note?: string; expiresAt?: string | null; dailyAiLimit?: number | null }>();
     const hasNote = body.note !== undefined;
     const hasExpiry = body.expiresAt !== undefined;
-    if (!hasNote && !hasExpiry) return c.json({ ok: true, data: {} });
+    const hasDailyLimit = body.dailyAiLimit !== undefined;
+    if (!hasNote && !hasExpiry && !hasDailyLimit) return c.json({ ok: true, data: {} });
 
+    const nextNote = hasNote ? normalizeNote(body.note) : target.note;
     let nextExpiry = target.expires_at;
     if (hasExpiry) {
         const parsed = parseExpiresAt(body.expiresAt);
@@ -245,25 +284,27 @@ adminRoutes.patch("/users/:id", async (c) => {
             return c.json({ ok: false, error: "last-admin" }, 409);
         }
     }
-
-    if (hasNote && hasExpiry) {
-        db.prepare("UPDATE users SET note = ?, expires_at = ? WHERE id = ?").run(normalizeNote(body.note), nextExpiry, id);
-    } else if (hasNote) {
-        db.prepare("UPDATE users SET note = ? WHERE id = ?").run(normalizeNote(body.note), id);
-    } else if (hasExpiry) {
-        db.prepare("UPDATE users SET expires_at = ? WHERE id = ?").run(nextExpiry, id);
+    let nextDailyLimit = target.daily_ai_limit;
+    if (hasDailyLimit) {
+        const parsedLimit = parseUserDailyAiLimit(body.dailyAiLimit);
+        if (!parsedLimit.ok) return c.json({ ok: false, error: "invalid-daily-limit" }, 400);
+        nextDailyLimit = parsedLimit.value;
     }
+
+    db.prepare("UPDATE users SET note = ?, expires_at = ?, daily_ai_limit = ? WHERE id = ?").run(nextNote, nextExpiry, nextDailyLimit, id);
 
     if (hasExpiry && isUserExpired(nextExpiry)) {
         db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
     }
 
-    audit(
-        (c.get("user") as AuthUser).username,
-        "admin_update_user",
-        target.username,
-        `${hasNote ? `note:${normalizeNote(body.note)}` : ""}${hasNote && hasExpiry ? ";" : ""}${hasExpiry ? `expires:${nextExpiry || "never"}` : ""}`,
-    );
+    const details = [
+        hasNote ? `note:${nextNote}` : "",
+        hasExpiry ? `expires:${nextExpiry || "never"}` : "",
+        hasDailyLimit ? `dailyLimit:${nextDailyLimit === null ? "global" : nextDailyLimit}` : "",
+    ]
+        .filter(Boolean)
+        .join(";");
+    audit((c.get("user") as AuthUser).username, "admin_update_user", target.username, details);
     return c.json({ ok: true, data: {} });
 });
 
@@ -481,22 +522,225 @@ adminRoutes.put("/quota", async (c) => {
     return c.json({ ok: true, data: { quotaMb: value } });
 });
 
+adminRoutes.get("/ai-limit", (c) => {
+    return c.json({ ok: true, data: { dailyLimit: getGlobalDailyAiLimit(), dayKey: beijingDayKey() } });
+});
+
+adminRoutes.put("/ai-limit", async (c) => {
+    const body = await c.req.json<{ dailyLimit?: number }>();
+    const raw = Number(body.dailyLimit ?? 0);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 1_000_000) {
+        return c.json({ ok: false, error: "invalid-daily-limit" }, 400);
+    }
+    const saved = setGlobalDailyAiLimit(raw);
+    audit((c.get("user") as AuthUser).username, "admin_set_daily_ai_limit", "global", `limit:${saved}`);
+    return c.json({ ok: true, data: { dailyLimit: saved, dayKey: beijingDayKey() } });
+});
+
 adminRoutes.get("/ai-usage", (c) => {
-    const perUser = db
+    const rangeParam = (c.req.query("range") || "7d").toLowerCase();
+    const range = ["today", "7d", "30d", "all"].includes(rangeParam) ? rangeParam : "7d";
+    const todayKey = beijingDayKey();
+    const startDay =
+        range === "today" ? todayKey : range === "7d" ? beijingDayKeyOffset(-6) : range === "30d" ? beijingDayKeyOffset(-29) : "";
+    const whereClause = startDay ? "WHERE day_key >= ?" : "";
+    const whereArgs = startDay ? [startDay] : [];
+    const joinFilter = startDay ? "AND a.day_key >= ?" : "";
+    const globalDailyLimit = getGlobalDailyAiLimit();
+
+    const summaryRow = db
         .prepare(
-            `SELECT u.id, u.username,
-                COUNT(a.id) AS requests,
-                COALESCE(SUM(a.request_bytes), 0) AS requestBytes,
-                COALESCE(SUM(a.response_bytes), 0) AS responseBytes,
-                SUM(CASE WHEN a.status >= 400 THEN 1 ELSE 0 END) AS failedRequests
-            FROM users u LEFT JOIN ai_usage a ON a.user_id = u.id
-            GROUP BY u.id ORDER BY requests DESC`,
+            `SELECT
+                COUNT(*) AS totalRequests,
+                COALESCE(SUM(CASE WHEN counted = 1 THEN 1 ELSE 0 END), 0) AS billableCalls,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status < 400 THEN 1 ELSE 0 END), 0) AS successCalls,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status >= 400 THEN 1 ELSE 0 END), 0) AS failedCalls,
+                COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
+                COALESCE(SUM(completion_tokens), 0) AS completionTokens,
+                COALESCE(SUM(total_tokens), 0) AS totalTokens,
+                COALESCE(SUM(request_bytes), 0) AS requestBytes,
+                COALESCE(SUM(response_bytes), 0) AS responseBytes,
+                COUNT(DISTINCT CASE WHEN counted = 1 THEN user_id END) AS activeUsers
+            FROM ai_usage ${whereClause}`,
         )
-        .all() as Array<{ id: string; username: string; requests: number; requestBytes: number; responseBytes: number; failedRequests: number }>;
+        .get(...whereArgs) as {
+        totalRequests: number;
+        billableCalls: number;
+        successCalls: number;
+        failedCalls: number;
+        promptTokens: number;
+        completionTokens: number;
+        totalTokens: number;
+        requestBytes: number;
+        responseBytes: number;
+        activeUsers: number;
+    };
+
+    const todayCallsRow = db
+        .prepare("SELECT COUNT(*) AS n FROM ai_usage WHERE day_key = ? AND counted = 1 AND status < 400")
+        .get(todayKey) as { n: number };
+
+    const byDay = db
+        .prepare(
+            `SELECT
+                day_key AS dayKey,
+                COUNT(*) AS totalRequests,
+                COALESCE(SUM(CASE WHEN counted = 1 THEN 1 ELSE 0 END), 0) AS calls,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status < 400 THEN 1 ELSE 0 END), 0) AS successCalls,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status >= 400 THEN 1 ELSE 0 END), 0) AS failedCalls,
+                COALESCE(SUM(total_tokens), 0) AS totalTokens,
+                COALESCE(SUM(request_bytes), 0) AS requestBytes,
+                COALESCE(SUM(response_bytes), 0) AS responseBytes
+            FROM ai_usage
+            ${whereClause ? `${whereClause} AND day_key != ''` : "WHERE day_key != ''"}
+            GROUP BY day_key
+            ORDER BY day_key DESC
+            LIMIT 60`,
+        )
+        .all(...whereArgs) as Array<{
+        dayKey: string;
+        totalRequests: number;
+        calls: number;
+        successCalls: number;
+        failedCalls: number;
+        totalTokens: number;
+        requestBytes: number;
+        responseBytes: number;
+    }>;
+
+    const byModel = db
+        .prepare(
+            `SELECT
+                CASE WHEN model = '' THEN '(未细分模型 / 历史记录)' ELSE model END AS model,
+                MAX(channel_name) AS channelName,
+                MAX(capability) AS capability,
+                COALESCE(SUM(CASE WHEN counted = 1 THEN 1 ELSE 0 END), 0) AS calls,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status < 400 THEN 1 ELSE 0 END), 0) AS successCalls,
+                COALESCE(SUM(CASE WHEN counted = 1 AND status >= 400 THEN 1 ELSE 0 END), 0) AS failedCalls,
+                COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
+                COALESCE(SUM(completion_tokens), 0) AS completionTokens,
+                COALESCE(SUM(total_tokens), 0) AS totalTokens,
+                COALESCE(SUM(request_bytes), 0) AS requestBytes,
+                COALESCE(SUM(response_bytes), 0) AS responseBytes
+            FROM ai_usage
+            ${whereClause ? `${whereClause} AND counted = 1` : "WHERE counted = 1"}
+            GROUP BY CASE WHEN model = '' THEN '(未细分模型 / 历史记录)' ELSE model END
+            ORDER BY calls DESC, totalTokens DESC
+            LIMIT 50`,
+        )
+        .all(...whereArgs) as Array<{
+        model: string;
+        channelName: string;
+        capability: string;
+        calls: number;
+        successCalls: number;
+        failedCalls: number;
+        promptTokens: number;
+        completionTokens: number;
+        totalTokens: number;
+        requestBytes: number;
+        responseBytes: number;
+    }>;
+
+    const perUserRows = db
+        .prepare(
+            `SELECT u.id, u.username, u.role, u.note, u.daily_ai_limit AS dailyAiLimit,
+                COUNT(a.id) AS requests,
+                COALESCE(SUM(CASE WHEN a.counted = 1 THEN 1 ELSE 0 END), 0) AS calls,
+                COALESCE(SUM(CASE WHEN a.counted = 1 AND a.status < 400 THEN 1 ELSE 0 END), 0) AS successCalls,
+                COALESCE(SUM(CASE WHEN a.status >= 400 THEN 1 ELSE 0 END), 0) AS failedRequests,
+                COALESCE(SUM(a.prompt_tokens), 0) AS promptTokens,
+                COALESCE(SUM(a.completion_tokens), 0) AS completionTokens,
+                COALESCE(SUM(a.total_tokens), 0) AS totalTokens,
+                COALESCE(SUM(a.request_bytes), 0) AS requestBytes,
+                COALESCE(SUM(a.response_bytes), 0) AS responseBytes
+            FROM users u
+            LEFT JOIN ai_usage a ON a.user_id = u.id ${joinFilter}
+            GROUP BY u.id
+            ORDER BY calls DESC, requests DESC`,
+        )
+        .all(...whereArgs) as Array<{
+        id: string;
+        username: string;
+        role: string;
+        note: string;
+        dailyAiLimit: number | null;
+        requests: number;
+        calls: number;
+        successCalls: number;
+        failedRequests: number;
+        promptTokens: number;
+        completionTokens: number;
+        totalTokens: number;
+        requestBytes: number;
+        responseBytes: number;
+    }>;
+
+    const todayByUser = new Map(
+        (
+            db
+                .prepare("SELECT user_id, COUNT(*) AS n FROM ai_usage WHERE day_key = ? AND counted = 1 AND status < 400 GROUP BY user_id")
+                .all(todayKey) as Array<{ user_id: string; n: number }>
+        ).map((row) => [row.user_id, row.n]),
+    );
+
+    const topModelRows = db
+        .prepare(
+            `SELECT user_id, model, COUNT(*) AS n
+             FROM ai_usage
+             ${whereClause ? `${whereClause} AND counted = 1 AND model != ''` : "WHERE counted = 1 AND model != ''"}
+             GROUP BY user_id, model
+             ORDER BY n DESC`,
+        )
+        .all(...whereArgs) as Array<{ user_id: string; model: string; n: number }>;
+    const topModelMap = new Map<string, string>();
+    for (const row of topModelRows) {
+        if (!topModelMap.has(row.user_id)) topModelMap.set(row.user_id, row.model);
+    }
+
+    const perUser = perUserRows.map((row) => {
+        const resolved = resolveEffectiveLimit(row.role, row.dailyAiLimit, globalDailyLimit);
+        return {
+            ...row,
+            todayCalls: todayByUser.get(row.id) || 0,
+            effectiveDailyLimit: resolved.unlimited ? 0 : resolved.limit,
+            limitSource: resolved.source,
+            topModel: topModelMap.get(row.id) || "",
+        };
+    });
+
     const byHost = db
-        .prepare("SELECT host, COUNT(*) AS requests, COALESCE(SUM(request_bytes), 0) AS requestBytes, COALESCE(SUM(response_bytes), 0) AS responseBytes FROM ai_usage GROUP BY host ORDER BY requests DESC LIMIT 20")
-        .all() as Array<{ host: string; requests: number; requestBytes: number; responseBytes: number }>;
-    return c.json({ ok: true, data: { perUser, byHost } });
+        .prepare(
+            `SELECT host, COUNT(*) AS requests,
+                COALESCE(SUM(CASE WHEN counted = 1 THEN 1 ELSE 0 END), 0) AS calls,
+                COALESCE(SUM(total_tokens), 0) AS totalTokens,
+                COALESCE(SUM(request_bytes), 0) AS requestBytes,
+                COALESCE(SUM(response_bytes), 0) AS responseBytes
+            FROM ai_usage ${whereClause}
+            GROUP BY host ORDER BY calls DESC, requests DESC LIMIT 20`,
+        )
+        .all(...whereArgs) as Array<{
+        host: string;
+        requests: number;
+        calls: number;
+        totalTokens: number;
+        requestBytes: number;
+        responseBytes: number;
+    }>;
+
+    return c.json({
+        ok: true,
+        data: {
+            range,
+            dayKey: todayKey,
+            globalDailyLimit,
+            summary: { ...summaryRow, todayCalls: todayCallsRow.n },
+            byDay,
+            byModel,
+            perUser,
+            byHost,
+        },
+    });
 });
 
 adminRoutes.get("/audit-log", (c) => {

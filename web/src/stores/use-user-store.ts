@@ -68,8 +68,20 @@ export type SessionUser = {
     role: string;
 };
 
+export type UserQuotaStatus = {
+    dayKey: string;
+    used: number;
+    limit: number;
+    remaining: number | null;
+    unlimited: boolean;
+    source: "admin" | "user" | "global" | "none";
+    userLimit: number | null;
+    globalLimit: number;
+};
+
 type UserStore = {
     user: SessionUser | null;
+    quota: UserQuotaStatus | null;
     /** null = not yet checked, true/false = auth status known */
     authChecked: boolean;
     /** server /api/auth/status payload */
@@ -79,18 +91,23 @@ type UserStore = {
     setupAdmin: (username: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
     checkAuth: () => Promise<SessionUser | null>;
+    refreshQuota: () => Promise<UserQuotaStatus | null>;
     fetchServerStatus: () => Promise<{ needsSetup: boolean; registrationOpen: boolean }>;
     clearSession: () => void;
 };
 
 export const useUserStore = create<UserStore>()((set) => ({
     user: null,
+    quota: null,
     authChecked: false,
     serverStatus: null,
     login: async (username, password) => {
         const data = await serverFetch<{ user: SessionUser }>("/api/auth/login", serverJsonInit("POST", { username, password }));
         set({ user: data.user, authChecked: true });
         await hydrateSignedInAccount(data.user);
+        void serverFetch<{ quota: UserQuotaStatus }>("/api/auth/quota")
+            .then((res) => set({ quota: res.quota }))
+            .catch(() => undefined);
         return data.user;
     },
     register: async (username, password, inviteCode) => {
@@ -103,15 +120,15 @@ export const useUserStore = create<UserStore>()((set) => ({
         try {
             await serverFetch("/api/auth/logout", serverJsonInit("POST", {}));
         } finally {
-            set({ user: null });
+            set({ user: null, quota: null });
             setLastUserId(null);
             await clearLocalAccountData();
         }
     },
     checkAuth: async () => {
         try {
-            const data = await serverFetch<{ user: SessionUser | null }>("/api/auth/me");
-            set({ user: data.user, authChecked: true });
+            const data = await serverFetch<{ user: SessionUser | null; quota?: UserQuotaStatus | null }>("/api/auth/me");
+            set({ user: data.user, quota: data.quota ?? null, authChecked: true });
             if (data.user) {
                 void hydrateSignedInAccount(data.user);
             } else if (getLastUserId()) {
@@ -121,7 +138,16 @@ export const useUserStore = create<UserStore>()((set) => ({
             }
             return data.user;
         } catch {
-            set({ user: null, authChecked: true });
+            set({ user: null, quota: null, authChecked: true });
+            return null;
+        }
+    },
+    refreshQuota: async () => {
+        try {
+            const data = await serverFetch<{ quota: UserQuotaStatus }>("/api/auth/quota");
+            set({ quota: data.quota });
+            return data.quota;
+        } catch {
             return null;
         }
     },
@@ -131,7 +157,7 @@ export const useUserStore = create<UserStore>()((set) => ({
         return data;
     },
     clearSession: () => {
-        set({ user: null });
+        set({ user: null, quota: null });
         if (getLastUserId()) {
             setLastUserId(null);
             void clearLocalAccountData();

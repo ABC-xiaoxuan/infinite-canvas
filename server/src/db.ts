@@ -84,6 +84,7 @@ for (const sql of [
     "ALTER TABLE users ADD COLUMN note TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN expires_at TEXT",
     "ALTER TABLE users ADD COLUMN last_login_at TEXT",
+    "ALTER TABLE users ADD COLUMN daily_ai_limit INTEGER",
 ]) {
     try {
         db.exec(sql);
@@ -96,7 +97,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL
 );`);
 
-// AI usage metadata: one row per proxied AI request. No prompt/response content, only counts and sizes.
+// AI usage metadata: one row per proxied AI request. No prompt/response content, only counts, model, tokens and sizes.
 db.exec(`CREATE TABLE IF NOT EXISTS ai_usage (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL,
@@ -105,10 +106,45 @@ db.exec(`CREATE TABLE IF NOT EXISTS ai_usage (
     status INTEGER NOT NULL,
     request_bytes INTEGER NOT NULL,
     response_bytes INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    channel_name TEXT NOT NULL DEFAULT '',
+    capability TEXT NOT NULL DEFAULT '',
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    counted INTEGER NOT NULL DEFAULT 0,
+    day_key TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ai_usage_user ON ai_usage(user_id);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at);`);
+
+for (const sql of [
+    "ALTER TABLE ai_usage ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ai_usage ADD COLUMN channel_name TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ai_usage ADD COLUMN capability TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ai_usage ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ai_usage ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ai_usage ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ai_usage ADD COLUMN counted INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ai_usage ADD COLUMN day_key TEXT NOT NULL DEFAULT ''",
+]) {
+    try {
+        db.exec(sql);
+    } catch {
+        // Column already exists.
+    }
+}
+
+db.exec(`CREATE INDEX IF NOT EXISTS idx_ai_usage_user_day ON ai_usage(user_id, day_key);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(day_key);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_model ON ai_usage(model);`);
+
+// Backfill Beijing day_key & counted flag for pre-existing ai_usage rows once.
+db.exec(`UPDATE ai_usage
+SET day_key = strftime('%Y-%m-%d', datetime(created_at, '+8 hours')),
+    counted = CASE WHEN UPPER(method) IN ('POST', 'PUT', 'PATCH') THEN 1 ELSE 0 END
+WHERE day_key = '' AND created_at != '';`);
 
 // Security-relevant audit events (login failures, admin actions, bans, deletions).
 db.exec(`CREATE TABLE IF NOT EXISTS audit_log (

@@ -23,6 +23,8 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
     const navigate = useNavigate();
     const location = useLocation();
     const user = useUserStore((state) => state.user);
+    const quota = useUserStore((state) => state.quota);
+    const refreshQuota = useUserStore((state) => state.refreshQuota);
     const logout = useUserStore((state) => state.logout);
     const theme = useThemeStore((state) => state.theme);
     const canvasTheme = canvasThemes[theme];
@@ -73,14 +75,39 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
         }
     };
 
+    const quotaRatio = quota && !quota.unlimited && quota.limit > 0 ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0;
+
     const items: MenuProps["items"] = [
         {
             key: "profile",
             disabled: true,
             label: (
-                <div className="flex flex-col">
-                    <span className="text-xs font-medium text-foreground">{user.username}</span>
-                    <span className="text-[11px] text-muted-foreground">{user.role === "admin" ? t("auth.roleAdmin") : t("auth.roleUser")}</span>
+                <div className="flex min-w-44 flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">{user.username}</span>
+                        <span className="text-[11px] text-muted-foreground">{user.role === "admin" ? t("auth.roleAdmin") : t("auth.roleUser")}</span>
+                    </div>
+                    {quota ? (
+                        <div className="mt-0.5 rounded-lg bg-muted/60 px-2 py-1.5">
+                            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                <span>今日 AI 调用</span>
+                                <span className="font-medium text-foreground">
+                                    {quota.unlimited ? `${quota.used} 次（不限）` : `${quota.used} / ${quota.limit} 次`}
+                                </span>
+                            </div>
+                            {!quota.unlimited && quota.limit > 0 ? (
+                                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-border">
+                                    <div
+                                        className={cn(
+                                            "h-full rounded-full transition-all",
+                                            quotaRatio >= 100 ? "bg-red-500" : quotaRatio >= 80 ? "bg-amber-500" : "bg-primary",
+                                        )}
+                                        style={{ width: `${quotaRatio}%` }}
+                                    />
+                                </div>
+                            ) : null}
+                        </div>
+                    ) : null}
                 </div>
             ),
         },
@@ -122,7 +149,14 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
 
     return (
         <>
-            <Dropdown trigger={["click"]} placement="bottomLeft" menu={{ items }}>
+            <Dropdown
+                trigger={["click"]}
+                placement="bottomLeft"
+                menu={{ items }}
+                onOpenChange={(open) => {
+                    if (open) void refreshQuota();
+                }}
+            >
                 <button
                     type="button"
                     style={style}

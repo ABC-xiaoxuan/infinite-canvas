@@ -28,6 +28,7 @@ import type { ColumnsType } from "antd/es/table";
 import { Copy, Download, KeyRound, LogOut, MoreHorizontal, Pencil, RefreshCw, Search, Shield, Trash2, UserPlus, Users, Wand2 } from "lucide-react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
+import { AdminAiUsageTab } from "@/pages/admin/admin-ai-usage-tab";
 import { AdminModelConfigTab } from "@/pages/admin/admin-model-config-tab";
 import { serverFetch, serverJsonInit } from "@/services/api/server-client";
 
@@ -40,6 +41,10 @@ type AdminUser = {
     expiresAt: string | null;
     expired: boolean;
     lastLoginAt: string | null;
+    dailyAiLimit: number | null;
+    effectiveDailyLimit: number;
+    limitSource: "admin" | "user" | "global" | "none";
+    todayAiCalls: number;
     createdAt: string;
     projects: number;
     hasConfig?: boolean;
@@ -61,10 +66,6 @@ type IssuedBatchModal = {
 
 type UsageRow = { id: string; username: string; projects: number; logs: number; assets: number; fileBytes: number };
 type UsageData = { perUser: UsageRow[]; totals: { projects: number; logs: number; assets: number; fileBytes: number; users: number } };
-type AiUsageData = {
-    perUser: Array<{ id: string; username: string; requests: number; requestBytes: number; responseBytes: number; failedRequests: number }>;
-    byHost: Array<{ host: string; requests: number; requestBytes: number; responseBytes: number }>;
-};
 type AuditEvent = { actor: string; action: string; target: string; detail: string; createdAt: string };
 type BackupInfo = { name: string; size: number; createdAt: string };
 
@@ -191,12 +192,51 @@ function ExpiryQuickSelect({ value, onChange }: { value: Dayjs | null; onChange:
     );
 }
 
+function DailyLimitQuickInput({
+    value,
+    globalLimit,
+    onChange,
+}: {
+    value: number | null;
+    globalLimit: number;
+    onChange: (next: number | null) => void;
+}) {
+    return (
+        <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="small" type={value === null ? "primary" : "default"} onClick={() => onChange(null)}>
+                    跟随全局{globalLimit > 0 ? ` (${globalLimit})` : " (不限)"}
+                </Button>
+                <Button size="small" type={value === 30 ? "primary" : "default"} onClick={() => onChange(30)}>
+                    30 次/天
+                </Button>
+                <Button size="small" type={value === 100 ? "primary" : "default"} onClick={() => onChange(100)}>
+                    100 次/天
+                </Button>
+                <Button size="small" type={value === 0 ? "primary" : "default"} onClick={() => onChange(0)}>
+                    专属不限
+                </Button>
+            </div>
+            <InputNumber
+                min={0}
+                max={1000000}
+                value={value}
+                onChange={(val) => onChange(val === null || val === undefined ? null : Math.max(0, Math.floor(Number(val))))}
+                placeholder="留空跟随全局，填 0 为不限制"
+                addonAfter="次 / 天"
+                className="w-full"
+            />
+        </div>
+    );
+}
+
 function AdminUsersTab() {
     const { message, modal } = App.useApp();
     const { t } = useTranslation();
     const copyText = useCopyText();
 
     const [users, setUsers] = useState<AdminUser[]>([]);
+    const [globalDailyLimit, setGlobalDailyLimit] = useState(0);
     const [loading, setLoading] = useState(false);
     const [searchText, setSearchText] = useState("");
     const [statusFilter, setStatusFilter] = useState<"all" | "active" | "admin" | "expired" | "disabled">("all");
@@ -204,6 +244,7 @@ function AdminUsersTab() {
     // Create single user
     const [createOpen, setCreateOpen] = useState(false);
     const [createExpiry, setCreateExpiry] = useState<Dayjs | null>(null);
+    const [createDailyLimit, setCreateDailyLimit] = useState<number | null>(null);
     const [createForm] = Form.useForm<{ username: string; password: string; role: string; note: string; copyConfig: boolean }>();
 
     // Batch create users
@@ -217,12 +258,14 @@ function AdminUsersTab() {
     const [batchRole, setBatchRole] = useState<"user" | "admin">("user");
     const [batchCopyConfig, setBatchCopyConfig] = useState(true);
     const [batchExpiry, setBatchExpiry] = useState<Dayjs | null>(null);
+    const [batchDailyLimit, setBatchDailyLimit] = useState<number | null>(null);
     const [batchSubmitting, setBatchSubmitting] = useState(false);
 
-    // Edit user note & expiry
+    // Edit user note, expiry & daily limit
     const [editTarget, setEditTarget] = useState<AdminUser | null>(null);
     const [editNote, setEditNote] = useState("");
     const [editExpiry, setEditExpiry] = useState<Dayjs | null>(null);
+    const [editDailyLimit, setEditDailyLimit] = useState<number | null>(null);
 
     // Reset password & delete
     const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
@@ -243,11 +286,12 @@ function AdminUsersTab() {
         setLoading(true);
         try {
             const [usersData, inviteData, quotaData] = await Promise.all([
-                serverFetch<{ users: AdminUser[] }>("/api/admin/users"),
+                serverFetch<{ users: AdminUser[]; globalDailyLimit?: number }>("/api/admin/users"),
                 serverFetch<{ inviteCode: string }>("/api/admin/invite-code"),
                 serverFetch<{ quotaMb: number }>("/api/admin/quota"),
             ]);
             setUsers(usersData.users);
+            setGlobalDailyLimit(usersData.globalDailyLimit || 0);
             setInviteCode(inviteData.inviteCode);
             setInviteInput(inviteData.inviteCode);
             setQuotaMb(quotaData.quotaMb);
@@ -347,6 +391,7 @@ function AdminUsersTab() {
                     role: batchRole,
                     copyConfig: batchCopyConfig,
                     expiresAt: batchExpiry ? batchExpiry.toISOString() : null,
+                    dailyAiLimit: batchDailyLimit,
                 }),
             );
             message.success(`成功创建 ${res.created.length} 个账号`);
@@ -418,14 +463,28 @@ function AdminUsersTab() {
             ),
         },
         {
-            title: "模型渠道",
-            key: "globalModel",
-            width: 112,
-            render: () => (
-                <Tag color="blue" className="m-0">
-                    全局共享
-                </Tag>
-            ),
+            title: "今日调用 / 限额",
+            key: "dailyLimit",
+            width: 155,
+            render: (_, record) => {
+                if (record.role === "admin") {
+                    return <span className="text-xs text-muted-foreground">{record.todayAiCalls} 次 · 管理员不限</span>;
+                }
+                if (!record.effectiveDailyLimit) {
+                    return <span className="text-xs text-muted-foreground">{record.todayAiCalls} 次 · 不限</span>;
+                }
+                const reached = record.todayAiCalls >= record.effectiveDailyLimit;
+                return (
+                    <div className="flex items-center gap-1.5">
+                        <span className={`text-xs font-medium ${reached ? "text-red-500" : "text-foreground"}`}>
+                            {record.todayAiCalls} / {record.effectiveDailyLimit}
+                        </span>
+                        <Tag color={record.limitSource === "user" ? "blue" : "default"} className="m-0 text-[10px]">
+                            {record.limitSource === "user" ? "专属" : "全局"}
+                        </Tag>
+                    </div>
+                );
+            },
         },
         { title: t("admin.users.projects"), dataIndex: "projects", key: "projects", width: 76 },
         {
@@ -520,6 +579,7 @@ function AdminUsersTab() {
                                 setEditTarget(record);
                                 setEditNote(record.note || "");
                                 setEditExpiry(record.expiresAt ? dayjs(record.expiresAt) : null);
+                                setEditDailyLimit(record.dailyAiLimit ?? null);
                             }}
                         >
                             编辑
@@ -593,6 +653,7 @@ function AdminUsersTab() {
                                 setBatchRole("user");
                                 setBatchCopyConfig(true);
                                 setBatchExpiry(null);
+                                setBatchDailyLimit(null);
                                 setBatchOpen(true);
                             }}
                         >
@@ -604,6 +665,7 @@ function AdminUsersTab() {
                             icon={<UserPlus className="size-3.5" />}
                             onClick={() => {
                                 setCreateExpiry(null);
+                                setCreateDailyLimit(null);
                                 setCreateOpen(true);
                                 createForm.setFieldsValue({
                                     username: "",
@@ -689,7 +751,7 @@ function AdminUsersTab() {
                             () =>
                                 serverFetch<{ id: string; username: string; role: string; note: string; expiresAt: string | null; configCopied: boolean }>(
                                     "/api/admin/users",
-                                    serverJsonInit("POST", { ...values, expiresAt }),
+                                    serverJsonInit("POST", { ...values, expiresAt, dailyAiLimit: createDailyLimit }),
                                 ),
                             t("admin.users.created"),
                         );
@@ -736,6 +798,9 @@ function AdminUsersTab() {
                     </Form.Item>
                     <Form.Item label="账号有效期">
                         <ExpiryQuickSelect value={createExpiry} onChange={setCreateExpiry} />
+                    </Form.Item>
+                    <Form.Item label="每日 AI 调用限额">
+                        <DailyLimitQuickInput value={createDailyLimit} globalLimit={globalDailyLimit} onChange={setCreateDailyLimit} />
                     </Form.Item>
                     <Form.Item name="role" label={t("admin.users.role")}>
                         <Select style={{ width: 160 }} options={[{ value: "user", label: t("admin.users.user") }, { value: "admin", label: t("admin.users.admin") }]} />
@@ -819,6 +884,11 @@ function AdminUsersTab() {
                         <ExpiryQuickSelect value={batchExpiry} onChange={setBatchExpiry} />
                     </div>
 
+                    <div>
+                        <div className="mb-1.5 text-xs font-medium text-foreground">统一每日 AI 调用限额</div>
+                        <DailyLimitQuickInput value={batchDailyLimit} globalLimit={globalDailyLimit} onChange={setBatchDailyLimit} />
+                    </div>
+
                     <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-3">
                         <div className="flex items-center gap-2">
                             <span className="text-xs text-foreground">账号角色</span>
@@ -854,6 +924,7 @@ function AdminUsersTab() {
                                 serverJsonInit("PATCH", {
                                     note: editNote,
                                     expiresAt: editExpiry ? editExpiry.toISOString() : null,
+                                    dailyAiLimit: editDailyLimit,
                                 }),
                             ),
                         "账号信息已更新",
@@ -870,6 +941,12 @@ function AdminUsersTab() {
                         <div className="mb-1.5 text-xs font-medium text-foreground">账号有效期（到期后自动禁止登录并踢下线）</div>
                         <ExpiryQuickSelect value={editExpiry} onChange={setEditExpiry} />
                     </div>
+                    {editTarget?.role !== "admin" ? (
+                        <div>
+                            <div className="mb-1.5 text-xs font-medium text-foreground">每日 AI 调用限额（北京时间每日 00:00 清零）</div>
+                            <DailyLimitQuickInput value={editDailyLimit} globalLimit={globalDailyLimit} onChange={setEditDailyLimit} />
+                        </div>
+                    ) : null}
                 </div>
             </Modal>
 
@@ -1106,48 +1183,6 @@ function AdminUsageTab() {
                     ]}
                 />
                 <Typography.Text type="secondary" className="mt-2 block text-xs">{t("admin.backup.hint")}</Typography.Text>
-            </Card>
-        </div>
-    );
-}
-
-function AdminAiUsageTab() {
-    const { t } = useTranslation();
-    const [data, setData] = useState<AiUsageData | null>(null);
-    const [loading, setLoading] = useState(false);
-
-    useEffect(() => {
-        void (async () => {
-            setLoading(true);
-            try {
-                setData(await serverFetch<AiUsageData>("/api/admin/ai-usage"));
-            } finally {
-                setLoading(false);
-            }
-        })();
-    }, []);
-
-    const perUserColumns: ColumnsType<AiUsageData["perUser"][number]> = [
-        { title: t("admin.users.username"), dataIndex: "username", key: "username" },
-        { title: t("admin.ai.requests"), dataIndex: "requests", key: "requests" },
-        { title: t("admin.ai.failed"), dataIndex: "failedRequests", key: "failedRequests" },
-        { title: t("admin.ai.sent"), dataIndex: "requestBytes", key: "requestBytes", render: (value: number) => formatBytes(value) },
-        { title: t("admin.ai.received"), dataIndex: "responseBytes", key: "responseBytes", render: (value: number) => formatBytes(value) },
-    ];
-    const byHostColumns: ColumnsType<AiUsageData["byHost"][number]> = [
-        { title: t("admin.ai.host"), dataIndex: "host", key: "host" },
-        { title: t("admin.ai.requests"), dataIndex: "requests", key: "requests" },
-        { title: t("admin.ai.sent"), dataIndex: "requestBytes", key: "requestBytes", render: (value: number) => formatBytes(value) },
-        { title: t("admin.ai.received"), dataIndex: "responseBytes", key: "responseBytes", render: (value: number) => formatBytes(value) },
-    ];
-
-    return (
-        <div className="flex flex-col gap-4">
-            <Card size="small" title={t("admin.ai.perUser")}>
-                <Table rowKey="id" columns={perUserColumns} dataSource={data?.perUser || []} loading={loading} pagination={false} size="small" />
-            </Card>
-            <Card size="small" title={t("admin.ai.byHost")}>
-                <Table rowKey="host" columns={byHostColumns} dataSource={data?.byHost || []} loading={loading} pagination={false} size="small" />
             </Card>
         </div>
     );

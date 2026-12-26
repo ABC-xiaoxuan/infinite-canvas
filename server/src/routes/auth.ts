@@ -5,6 +5,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { db, pruneExpiredSessions } from "../db";
 import { hashPassword, hashToken, newSessionToken, verifyPassword } from "../lib/hash";
 import { audit, getSetting } from "../lib/store";
+import { getUserQuotaStatus } from "../lib/usage-quota";
 import { SESSION_COOKIE, isUserExpired, sessionUser, type AuthUser } from "../middleware/auth";
 
 const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS || 30);
@@ -156,5 +157,17 @@ authRoutes.post("/logout", (c) => {
 
 authRoutes.get("/me", (c) => {
     const user = sessionUser(getCookie(c, SESSION_COOKIE));
-    return c.json({ ok: true, data: { user: user ? { id: user.id, username: user.username, role: user.role } : null } });
+    return c.json({
+        ok: true,
+        data: {
+            user: user ? { id: user.id, username: user.username, role: user.role } : null,
+            quota: user ? getUserQuotaStatus(user) : null,
+        },
+    });
+});
+
+authRoutes.get("/quota", (c) => {
+    const user = sessionUser(getCookie(c, SESSION_COOKIE));
+    if (!user) return c.json({ ok: false, error: "unauthorized" }, 401);
+    return c.json({ ok: true, data: { quota: getUserQuotaStatus(user) } });
 });
