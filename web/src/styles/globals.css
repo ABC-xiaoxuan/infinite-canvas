@@ -51,71 +51,71 @@
 :root {
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
     --radius: 0.75rem;
-    --border: rgba(60, 60, 67, 0.12);
-    --ring: rgba(79, 70, 229, 0.35);
-    --background: #f5f5f7;
-    --foreground: #1d1d1f;
+    --border: rgba(10, 10, 14, 0.1);
+    --ring: rgba(10, 10, 14, 0.22);
+    --background: #ffffff;
+    --foreground: #0a0a0a;
     --card: #ffffff;
-    --card-foreground: #1d1d1f;
+    --card-foreground: #0a0a0a;
     --popover: #ffffff;
-    --popover-foreground: #1d1d1f;
-    --primary: #4f46e5;
+    --popover-foreground: #0a0a0a;
+    --primary: #0a0a0a;
     --primary-foreground: #ffffff;
-    --secondary: #eceef2;
-    --secondary-foreground: #1d1d1f;
-    --muted: #eceef2;
-    --muted-foreground: #6e6e73;
-    --accent: rgba(60, 60, 67, 0.06);
-    --accent-foreground: #1d1d1f;
-    --destructive: #ff3b30;
-    --input: rgba(60, 60, 67, 0.14);
-    --chart-1: #4f46e5;
-    --chart-2: #6366f1;
-    --chart-3: #3b82f6;
-    --chart-4: #34c759;
-    --chart-5: #ff9f0a;
-    --sidebar: #fbfbfd;
-    --sidebar-foreground: #1d1d1f;
-    --sidebar-primary: #4f46e5;
+    --secondary: #f4f4f6;
+    --secondary-foreground: #0a0a0a;
+    --muted: #f4f4f6;
+    --muted-foreground: #6b6b73;
+    --accent: rgba(10, 10, 14, 0.05);
+    --accent-foreground: #0a0a0a;
+    --destructive: #e5484d;
+    --input: rgba(10, 10, 14, 0.14);
+    --chart-1: #0a0a0a;
+    --chart-2: #52525b;
+    --chart-3: #71717a;
+    --chart-4: #248a3d;
+    --chart-5: #d97706;
+    --sidebar: #fafafb;
+    --sidebar-foreground: #0a0a0a;
+    --sidebar-primary: #0a0a0a;
     --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: rgba(60, 60, 67, 0.06);
-    --sidebar-accent-foreground: #1d1d1f;
-    --sidebar-border: rgba(60, 60, 67, 0.1);
-    --sidebar-ring: rgba(79, 70, 229, 0.35);
+    --sidebar-accent: rgba(10, 10, 14, 0.06);
+    --sidebar-accent-foreground: #0a0a0a;
+    --sidebar-border: rgba(10, 10, 14, 0.08);
+    --sidebar-ring: rgba(10, 10, 14, 0.22);
 }
 
 .dark {
-    --background: #111216;
+    --background: #0b0b0d;
     --foreground: #f5f5f7;
-    --border: rgba(255, 255, 255, 0.09);
-    --ring: rgba(99, 102, 241, 0.45);
-    --card: #1a1c22;
+    --border: rgba(255, 255, 255, 0.08);
+    --ring: rgba(255, 255, 255, 0.24);
+    --card: #141417;
     --card-foreground: #f5f5f7;
-    --popover: #22252e;
+    --popover: #1a1a1f;
     --popover-foreground: #f5f5f7;
-    --primary: #6366f1;
-    --primary-foreground: #ffffff;
-    --secondary: #23262f;
+    --primary: #f5f5f7;
+    --primary-foreground: #0b0b0d;
+    --secondary: #1c1c21;
     --secondary-foreground: #f5f5f7;
-    --muted: #23262f;
-    --muted-foreground: #98989f;
-    --accent: rgba(255, 255, 255, 0.08);
+    --muted: #1c1c21;
+    --muted-foreground: #8e8e93;
+    --accent: rgba(255, 255, 255, 0.07);
     --accent-foreground: #f5f5f7;
     --destructive: #ff453a;
-    --input: rgba(255, 255, 255, 0.13);
-    --chart-1: #6366f1;
-    --chart-2: #818cf8;
-    --chart-3: #60a5fa;
+    --input: rgba(255, 255, 255, 0.12);
+    --chart-1: #f5f5f7;
+    --chart-2: #a1a1aa;
+    --chart-3: #71717a;
     --chart-4: #30d158;
     --chart-5: #ff9f0a;
-    --sidebar: #16181e;
+    --sidebar: #0e0e11;
     --sidebar-foreground: #f5f5f7;
-    --sidebar-primary: #6366f1;
-    --sidebar-primary-foreground: #ffffff;
+    --sidebar-primary: #f5f5f7;
+    --sidebar-primary-foreground: #0b0b0d;
     --sidebar-accent: rgba(255, 255, 255, 0.08);
     --sidebar-accent-foreground: #f5f5f7;
-    --sidebar-border: rgba(255, 255, 255, 0.09);
-    --sidebar-ring: rgba(99, 102, 241, 0.45);
+    --sidebar-border: rgba(255, 255, 255, 0.07);
+    --sidebar-ring: rgba(255, 255, 255, 0.24);
 }
 
 @layer base {
@@ -198,36 +198,57 @@
     }
 
     .prompt-filter-tag.ant-tag-checkable:hover {
-        background: rgba(79, 70, 229, 0.08);
-        color: #1d1d1f;
+        background: rgba(10, 10, 14, 0.06);
+        color: #0a0a0a;
     }
 
     .prompt-filter-tag.ant-tag-checkable.is-active,
     .prompt-filter-tag.ant-tag-checkable-checked {
-        background: #4f46e5;
-        border-color: #4f46e5;
+        background: #0a0a0a;
+        border-color: #0a0a0a;
         color: #ffffff;
         font-weight: 600;
     }
 
     .dark .prompt-filter-tag.ant-tag-checkable {
-        color: #98989f;
+        color: #8e8e93;
     }
 
     .dark .prompt-filter-tag.ant-tag-checkable:hover {
-        background: rgba(99, 102, 241, 0.16);
+        background: rgba(255, 255, 255, 0.08);
         color: #f5f5f7;
     }
 
     .dark .prompt-filter-tag.ant-tag-checkable.is-active,
     .dark .prompt-filter-tag.ant-tag-checkable-checked {
-        background: #6366f1;
-        border-color: rgba(129, 140, 248, 0.6);
-        box-shadow:
-            0 0 0 1px rgba(99, 102, 241, 0.25),
-            0 6px 18px rgba(99, 102, 241, 0.26);
-        color: #ffffff !important;
+        background: #f5f5f7;
+        border-color: #f5f5f7;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+        color: #0b0b0d !important;
         font-weight: 600;
+    }
+
+    /* Dark-mode monochrome primary buttons & switches: crisp obsidian ink on white solid */
+    .dark .ant-btn-primary:not(.ant-btn-background-ghost):not(:disabled) {
+        color: #0b0b0d !important;
+    }
+
+    .dark .ant-btn-primary:not(.ant-btn-background-ghost):disabled {
+        color: rgba(245, 245, 247, 0.45) !important;
+        background: rgba(255, 255, 255, 0.1) !important;
+        border-color: transparent !important;
+    }
+
+    .dark .ant-switch-checked .ant-switch-handle::before {
+        background-color: #0b0b0d !important;
+    }
+
+    .dark .ant-checkbox-checked .ant-checkbox-inner::after {
+        border-color: #0b0b0d !important;
+    }
+
+    .dark .ant-radio-checked .ant-radio-inner::after {
+        background-color: #0b0b0d !important;
     }
 
     .thin-scrollbar {

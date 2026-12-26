@@ -12,11 +12,11 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 type AuthActionButtonProps = {
-    variant?: "default" | "canvas";
+    variant?: "default" | "canvas" | "rail";
     className?: string;
 };
 
-/** 左上角登录 / 账号菜单入口：未登录时直接跳转登录页，已登录时显示当前账号并支持管理后台/修改密码/退出登录。 */
+/** 登录 / 账号菜单入口：支持顶部胶囊态、画布悬浮态与左侧 64px 窄栏头像态。 */
 export function AuthActionButton({ variant = "default", className }: AuthActionButtonProps) {
     const { message } = App.useApp();
     const { t } = useTranslation();
@@ -38,12 +38,29 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
         const from = `${location.pathname}${location.search}`;
         const loginUrl = from && from !== "/" && !from.startsWith("/login") ? `/login?from=${encodeURIComponent(from)}` : "/login";
 
+        if (variant === "rail") {
+            return (
+                <button
+                    type="button"
+                    onClick={() => navigate(loginUrl)}
+                    title={t("auth.loginAction")}
+                    aria-label={t("auth.loginAction")}
+                    className={cn(
+                        "inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-foreground text-background shadow-xs transition hover:opacity-85 active:scale-[0.96]",
+                        className,
+                    )}
+                >
+                    <LogIn className="size-4" />
+                </button>
+            );
+        }
+
         return (
             <button
                 type="button"
                 onClick={() => navigate(loginUrl)}
                 className={cn(
-                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-black/10 bg-[#1d1d1f] px-3.5 text-xs font-medium text-white shadow-xs transition hover:bg-black active:scale-[0.98] dark:border-white/15 dark:bg-[#1d1d1f] dark:text-[#f5f5f7] dark:hover:bg-[#2c2c2e]",
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs transition hover:opacity-85 active:scale-[0.98]",
                     variant === "canvas" && "backdrop-blur-md",
                     className,
                 )}
@@ -147,29 +164,45 @@ export function AuthActionButton({ variant = "default", className }: AuthActionB
         },
     ];
 
+    const initialChar = (user.username || "U").slice(0, 1).toUpperCase();
+
     return (
         <>
             <Dropdown
                 trigger={["click"]}
-                placement="bottomLeft"
+                placement={variant === "rail" ? "topRight" : "bottomLeft"}
                 menu={{ items }}
                 onOpenChange={(open) => {
                     if (open) void refreshQuota();
                 }}
             >
-                <button
-                    type="button"
-                    style={style}
-                    className={cn(
-                        "inline-flex h-8 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/80 px-3 text-xs font-medium text-foreground transition hover:bg-accent",
-                        variant === "canvas" && "border-border bg-card/80 text-current backdrop-blur-md hover:bg-accent",
-                        className,
-                    )}
-                    title={user.username}
-                >
-                    <User className="size-3.5 shrink-0" />
-                    <span className="truncate">{user.username}</span>
-                </button>
+                {variant === "rail" ? (
+                    <button
+                        type="button"
+                        className={cn(
+                            "inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-secondary text-xs font-semibold text-foreground transition hover:border-foreground/30 hover:bg-accent",
+                            className,
+                        )}
+                        title={`${user.username}（${user.role === "admin" ? t("auth.roleAdmin") : t("auth.roleUser")}）`}
+                        aria-label={user.username}
+                    >
+                        {initialChar}
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        style={style}
+                        className={cn(
+                            "inline-flex h-8 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/80 px-3 text-xs font-medium text-foreground transition hover:bg-accent",
+                            variant === "canvas" && "border-border bg-card/80 text-current backdrop-blur-md hover:bg-accent",
+                            className,
+                        )}
+                        title={user.username}
+                    >
+                        <User className="size-3.5 shrink-0" />
+                        <span className="truncate">{user.username}</span>
+                    </button>
+                )}
             </Dropdown>
 
             <Modal

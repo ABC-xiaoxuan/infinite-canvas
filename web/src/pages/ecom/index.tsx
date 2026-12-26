@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
     App,
     Button,
@@ -123,6 +123,7 @@ const QUICK_REQUIREMENT_PRESETS = [
 export default function EcomSuitePage() {
     const { message } = App.useApp();
     const navigate = useNavigate();
+    const location = useLocation();
     const aiConfig = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
@@ -272,6 +273,14 @@ export default function EcomSuitePage() {
                 if (draft) {
                     applyWorkspaceState(draft.state);
                     setDraftSavedAt(draft.updatedAt);
+                }
+                const prefill = location.state as { prefillRequirement?: string; prefillSize?: string } | null;
+                if (prefill?.prefillRequirement) {
+                    setRequirement(prefill.prefillRequirement);
+                    setStage("input");
+                }
+                if (prefill?.prefillSize) {
+                    setSize(prefill.prefillSize);
                 }
                 setHistoryItems(history);
                 hydratedRef.current = true;

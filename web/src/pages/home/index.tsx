@@ -1,33 +1,110 @@
-import { ArrowRight, Clock, ImagePlus, Layers, Maximize2, Plus, ShieldCheck, ShoppingBag, Sparkles, Video } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { App, Button, Image, Tag } from "antd";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { ArrowRight, ArrowUpRight, Clock, ImagePlus, Layers, Maximize2, Plus, ShoppingBag, Sparkles, Video } from "lucide-react";
+import { App, Image, Select } from "antd";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
-import { fetchPrompts, type Prompt } from "@/services/api/prompts";
+import { createCanvasNode } from "@/lib/canvas/canvas-node-factory";
+import { cn } from "@/lib/utils";
 import { loadHistorySnapshots, type EcomHistoryItem } from "@/pages/ecom/storage";
 import { formatRelativeTime } from "@/pages/ecom/utils";
-import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { fetchPrompts, type Prompt } from "@/services/api/prompts";
+import { ensureImagePreview, getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
+import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { CanvasNodeType } from "@/types/canvas";
 import i18n from "@/i18n";
-import { cn } from "@/lib/utils";
+
+type ComposerMode = "canvas" | "ecom" | "image" | "video";
+
+const COMPOSER_MODES: Array<{ key: ComposerMode; label: string; placeholder: string; icon: typeof Maximize2 }> = [
+    {
+        key: "canvas",
+        label: "无限画布",
+        placeholder: "描述你想创作的画面、品牌视觉，按 Enter 直接进入无限画布...",
+        icon: Maximize2,
+    },
+    {
+        key: "ecom",
+        label: "商品套图",
+        placeholder: "描述商品卖点、风格或平台需求（如：轻奢珠宝主图，黑金高级暗调质感）...",
+        icon: ShoppingBag,
+    },
+    {
+        key: "image",
+        label: "快速生图",
+        placeholder: "输入生图提示词，直接进入生图工作台开始出图...",
+        icon: ImagePlus,
+    },
+    {
+        key: "video",
+        label: "AI 视频",
+        placeholder: "描述镜头运镜、主体动作与光影氛围，进入视频工作台创作...",
+        icon: Video,
+    },
+];
+
+const RATIO_OPTIONS = [
+    { value: "1:1", label: "1:1" },
+    { value: "3:4", label: "3:4" },
+    { value: "4:3", label: "4:3" },
+    { value: "16:9", label: "16:9" },
+    { value: "9:16", label: "9:16" },
+];
+
+function extractProjectCover(project: CanvasProject): { url: string; storageKey?: string } {
+    for (let i = project.nodes.length - 1; i >= 0; i -= 1) {
+        const node = project.nodes[i];
+        if (node.type !== CanvasNodeType.Image) continue;
+        const storageKey = typeof node.metadata?.storageKey === "string" ? node.metadata.storageKey : "";
+        if (storageKey) {
+            const preview = previewUrlFor(storageKey);
+            if (preview) return { url: preview, storageKey };
+            return { url: "", storageKey };
+        }
+        const content = typeof node.metadata?.content === "string" ? node.metadata.content : "";
+        if (content && !content.startsWith("blob:")) return { url: content };
+    }
+    return { url: "" };
+}
+
+type RecentWorkItem = {
+    id: string;
+    kind: "canvas" | "ecom";
+    title: string;
+    subtitle: string;
+    coverUrl: string;
+    updatedAt: number;
+    onOpen: () => void;
+};
 
 export default function IndexPage() {
     const { message } = App.useApp();
     const { t } = useTranslation();
     const navigate = useNavigate();
+    useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
+
     const user = useUserStore((state) => state.user);
     const projects = useCanvasStore((state) => state.projects);
     const createProject = useCanvasStore((state) => state.createProject);
+    const updateProject = useCanvasStore((state) => state.updateProject);
+    const updateConfig = useConfigStore((state) => state.updateConfig);
+
+    const [mode, setMode] = useState<ComposerMode>("canvas");
+    const [prompt, setPrompt] = useState("");
+    const [ratio, setRatio] = useState("3:4");
 
     const [promptShowcase, setPromptShowcase] = useState<Prompt[]>([]);
+    const [activeTag, setActiveTag] = useState<string>("全部");
     const [previewIndex, setPreviewIndex] = useState(0);
     const [previewOpen, setPreviewOpen] = useState(false);
+
     const [ecomHistory, setEcomHistory] = useState<EcomHistoryItem[]>([]);
     const [ecomCovers, setEcomCovers] = useState<Record<string, string>>({});
 
     useEffect(() => {
-        void fetchPrompts({ pageSize: 12 })
+        void fetchPrompts({ pageSize: 24 })
             .then((data) => setPromptShowcase(data.items))
             .catch((error) => message.error(error instanceof Error ? error.message : i18n.t("home.promptError")));
     }, [message]);
@@ -55,274 +132,348 @@ export default function IndexPage() {
         };
     }, [ecomHistory]);
 
-    const recentProjects = useMemo(
+    const sortedProjects = useMemo(
         () => [...projects].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 4),
         [projects],
     );
 
-    const createAndOpenCanvas = () => {
-        const id = createProject(t("canvas.defaultTitle", { count: projects.length + 1 }));
+    // Hydrate IndexedDB thumbnail previews for recent canvas projects
+    useEffect(() => {
+        sortedProjects.forEach((project) => {
+            const { storageKey } = extractProjectCover(project);
+            if (storageKey) void ensureImagePreview(storageKey);
+        });
+    }, [sortedProjects]);
+
+    const recentWorks = useMemo<RecentWorkItem[]>(() => {
+        const canvasItems: RecentWorkItem[] = sortedProjects.map((project) => {
+            const cover = extractProjectCover(project);
+            return {
+                id: `canvas-${project.id}`,
+                kind: "canvas",
+                title: project.title || "未命名画布",
+                subtitle: `${project.nodes.length} 个节点`,
+                coverUrl: cover.url,
+                updatedAt: new Date(project.updatedAt).getTime() || 0,
+                onOpen: () => navigate(`/canvas/${project.id}`),
+            };
+        });
+        const ecomItems: RecentWorkItem[] = ecomHistory.map((item) => ({
+            id: `ecom-${item.id}`,
+            kind: "ecom",
+            title: item.title || "商品套图任务",
+            subtitle: `商品套图 · ${item.successShots}/${item.totalShots} 张`,
+            coverUrl: ecomCovers[item.id] || "",
+            updatedAt: item.updatedAt || 0,
+            onOpen: () => navigate("/ecom"),
+        }));
+        return [...canvasItems, ...ecomItems].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
+    }, [sortedProjects, ecomHistory, ecomCovers, navigate]);
+
+    const availableTags = useMemo(() => {
+        const counter = new Map<string, number>();
+        promptShowcase.forEach((item) => {
+            item.tags.forEach((tag) => {
+                const clean = tag.trim();
+                if (!clean) return;
+                counter.set(clean, (counter.get(clean) || 0) + 1);
+            });
+        });
+        const topTags = [...counter.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([tag]) => tag);
+        return ["全部", ...topTags];
+    }, [promptShowcase]);
+
+    const filteredShowcase = useMemo(() => {
+        if (activeTag === "全部") return promptShowcase;
+        return promptShowcase.filter((item) => item.tags.includes(activeTag));
+    }, [promptShowcase, activeTag]);
+
+    const openNewCanvasWithPrompt = (seedPrompt: string, seedRatio?: string) => {
+        const clean = seedPrompt.trim();
+        const title = clean ? clean.slice(0, 16) : t("canvas.defaultTitle", { count: projects.length + 1 });
+        const id = createProject(title);
+        if (clean) {
+            const node = createCanvasNode(CanvasNodeType.Image, { x: 460, y: 300 }, { prompt: clean, size: seedRatio || ratio });
+            updateProject(id, { nodes: [node] });
+        }
         navigate(`/canvas/${id}`);
     };
 
-    const studioCards = [
-        {
-            key: "canvas",
-            title: t("navigation.canvas"),
-            subtitle: "自由画布编排、节点连线生成与多图精修",
-            badge: "核心工作台",
-            iconTone: "bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300",
-            icon: Maximize2,
-            onClick: () => navigate("/canvas"),
-        },
-        {
-            key: "ecom",
-            title: t("navigation.ecom"),
-            subtitle: "AI 识图策划、1,173 套商业套图库与批量出图",
-            badge: "电商专享",
-            iconTone: "bg-violet-500/12 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300",
-            icon: ShoppingBag,
-            onClick: () => navigate("/ecom"),
-        },
-        {
-            key: "batch",
-            title: t("navigation.batch"),
-            subtitle: "快捷词批量制作淘宝 SKU 图、尺寸标注与多场景",
-            badge: "批量提效",
-            iconTone: "bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300",
-            icon: Layers,
-            onClick: () => navigate("/batch"),
-        },
-        {
-            key: "media",
-            title: `${t("navigation.image")} · ${t("navigation.video")}`,
-            subtitle: "单图快速出图、多参考图编辑与 AI 视频创作",
-            badge: "多模态",
-            iconTone: "bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300",
-            icon: ImagePlus,
-            onClick: () => navigate("/image"),
-            secondaryAction: { label: t("navigation.video"), icon: Video, onClick: () => navigate("/video") },
-        },
-    ];
+    const handleStartCreate = () => {
+        const clean = prompt.trim();
+        if (ratio) updateConfig("size", ratio);
 
-    const hasRecentWork = recentProjects.length > 0 || ecomHistory.length > 0;
+        if (mode === "canvas") {
+            openNewCanvasWithPrompt(clean, ratio);
+            return;
+        }
+        if (mode === "ecom") {
+            navigate("/ecom", { state: { prefillRequirement: clean, prefillSize: ratio } });
+            return;
+        }
+        if (mode === "image") {
+            navigate("/image", { state: { prefillPrompt: clean, prefillSize: ratio } });
+            return;
+        }
+        navigate("/video", { state: { prefillPrompt: clean } });
+    };
+
+    const activeModeMeta = COMPOSER_MODES.find((m) => m.key === mode) || COMPOSER_MODES[0];
 
     return (
         <main className="thin-scrollbar relative h-full overflow-y-auto bg-background text-foreground">
-            <div className="mx-auto flex w-full max-w-6xl flex-col gap-9 px-6 py-8 lg:py-10">
-                {/* 顶部精炼启动台欢迎区（带柔和 Apple 氛围光层） */}
-                <section className="relative overflow-hidden rounded-3xl border border-border bg-card px-6 py-7 shadow-xs sm:px-8 sm:py-8">
-                    <div className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-primary/10 blur-3xl dark:bg-primary/18" />
-                    <div className="pointer-events-none absolute -bottom-28 right-36 size-64 rounded-full bg-sky-500/8 blur-3xl dark:bg-sky-400/10" />
-                    <div className="relative flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
-                        <div className="max-w-2xl">
-                            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/75 px-3 py-1 text-xs font-medium text-muted-foreground">
-                                <Sparkles className="size-3.5 text-primary" />
-                                <span>{user ? `欢迎回来，${user.username}` : "AI 视觉与电商套图工作台"}</span>
-                            </div>
-                            <h1 className="ai-title-aurora text-3xl font-semibold tracking-tight sm:text-4xl">{t("meta.title")}</h1>
-                            <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground sm:text-[15px]">
-                                把无限画布编排、电商商品套图流水线、多图批量处理与多模态生成放进同一套轻量工作台，打开即用。
-                            </p>
-                            <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                                <span className="rounded-full border border-border/80 bg-background/70 px-2.5 py-0.5">1,173 套商业套图库</span>
-                                <span className="rounded-full border border-border/80 bg-background/70 px-2.5 py-0.5">多模态策划 &amp; 并发出图</span>
-                                <span className="rounded-full border border-border/80 bg-background/70 px-2.5 py-0.5">跨设备云端同步</span>
-                            </div>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-                            <Button type="primary" size="large" icon={<Plus className="size-4" />} onClick={createAndOpenCanvas}>
-                                {t("canvas.create")}
-                            </Button>
-                            <Button size="large" icon={<ShoppingBag className="size-4" />} onClick={() => navigate("/ecom")}>
-                                制作商品套图
-                            </Button>
-                            {user?.role === "admin" ? (
-                                <Button size="large" icon={<ShieldCheck className="size-4" />} onClick={() => navigate("/admin")}>
-                                    账号管理
-                                </Button>
-                            ) : null}
-                        </div>
-                    </div>
-                </section>
+            <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-12 px-5 py-10 sm:px-8 lg:px-12 lg:py-14">
+                {/* 居中工作室创作台（对标 Lovart 暗黑 × Krea 极净亮色） */}
+                <section className="mx-auto flex w-full max-w-[780px] flex-col items-center pt-2 text-center sm:pt-4">
+                    <h1 className="text-[28px] font-semibold tracking-tight text-foreground sm:text-[36px]">
+                        {user ? `${user.username}，开始今天的视觉创作` : "开始你的视觉创作"}
+                    </h1>
 
-                {/* 四大核心创作入口 */}
-                <section className="space-y-3.5">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-base font-semibold tracking-tight">快速开始</h2>
-                        <span className="text-xs text-muted-foreground">选择工作台立即创作</span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        {studioCards.map((card) => {
-                            const Icon = card.icon;
-                            return (
-                                <div
-                                    key={card.key}
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={card.onClick}
-                                    onKeyDown={(e) => {
-                                        if (e.key === "Enter" || e.key === " ") {
-                                            e.preventDefault();
-                                            card.onClick();
-                                        }
-                                    }}
-                                    className="apple-card group flex cursor-pointer flex-col justify-between rounded-2xl border border-border bg-card p-5 text-left hover:border-primary/35"
-                                >
-                                    <div>
-                                        <div className="mb-4 flex items-center justify-between gap-2">
-                                            <div className={cn("flex size-10 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105", card.iconTone)}>
-                                                <Icon className="size-5" />
-                                            </div>
-                                            <span className="rounded-full bg-secondary/80 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                                                {card.badge}
-                                            </span>
-                                        </div>
-                                        <h3 className="text-[15px] font-semibold text-foreground">{card.title}</h3>
-                                        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{card.subtitle}</p>
-                                    </div>
-                                    <div className="mt-5 flex items-center justify-between border-t border-border/60 pt-3">
-                                        <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground transition group-hover:translate-x-0.5">
-                                            进入工作台
-                                            <ArrowRight className="size-3.5" />
-                                        </span>
-                                        {card.secondaryAction ? (
-                                            <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    card.secondaryAction?.onClick();
-                                                }}
-                                                className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-1 text-[11px] font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
-                                            >
-                                                <card.secondaryAction.icon className="size-3" />
-                                                {card.secondaryAction.label}
-                                            </button>
-                                        ) : null}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </section>
+                    <div className="mt-6 w-full rounded-3xl border border-border bg-card p-3.5 text-left shadow-[0_12px_40px_-16px_rgba(0,0,0,0.12)] transition-colors focus-within:border-foreground/30 dark:shadow-[0_18px_48px_-18px_rgba(0,0,0,0.65)] sm:p-4">
+                        <textarea
+                            rows={3}
+                            value={prompt}
+                            onChange={(e) => setPrompt(e.target.value)}
+                            onKeyDown={(e) => {
+                                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleStartCreate();
+                                }
+                            }}
+                            placeholder={activeModeMeta.placeholder}
+                            className="w-full resize-none bg-transparent px-2 py-1.5 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground/80 focus:outline-none"
+                        />
 
-                {/* 最近工作快捷续做（仅在有本地项目或套图记录时展示） */}
-                {hasRecentWork ? (
-                    <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                        {recentProjects.length > 0 ? (
-                            <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-5">
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <Maximize2 className="size-4 text-muted-foreground" />
-                                        <h2 className="text-sm font-semibold">最近的画布项目</h2>
-                                    </div>
-                                    <Button type="link" size="small" onClick={() => navigate("/canvas")}>
-                                        全部 ({projects.length})
-                                    </Button>
-                                </div>
-                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                                    {recentProjects.map((project) => (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-border/70 pt-3">
+                            <div className="flex flex-wrap items-center gap-1">
+                                {COMPOSER_MODES.map((item) => {
+                                    const Icon = item.icon;
+                                    const active = item.key === mode;
+                                    return (
                                         <button
-                                            key={project.id}
+                                            key={item.key}
                                             type="button"
-                                            onClick={() => navigate(`/canvas/${project.id}`)}
-                                            className="group flex flex-col justify-between rounded-xl border border-border/80 bg-background/60 p-3.5 text-left transition hover:border-primary/40 hover:bg-background"
+                                            onClick={() => setMode(item.key)}
+                                            className={cn(
+                                                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition",
+                                                active
+                                                    ? "bg-foreground text-background"
+                                                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                                            )}
                                         >
-                                            <div className="truncate text-sm font-medium text-foreground">{project.title || "未命名画布"}</div>
-                                            <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-                                                <span>{project.nodes.length} 个节点</span>
-                                                <span className="inline-flex items-center gap-1">
-                                                    <Clock className="size-3" />
-                                                    {formatRelativeTime(new Date(project.updatedAt).getTime())}
-                                                </span>
-                                            </div>
+                                            <Icon className="size-3.5" />
+                                            <span>{item.label}</span>
                                         </button>
-                                    ))}
-                                </div>
+                                    );
+                                })}
                             </div>
-                        ) : null}
 
-                        {ecomHistory.length > 0 ? (
-                            <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-5">
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <ShoppingBag className="size-4 text-muted-foreground" />
-                                        <h2 className="text-sm font-semibold">最近的商品套图任务</h2>
-                                    </div>
-                                    <Button type="link" size="small" onClick={() => navigate("/ecom")}>
-                                        前往工作台
-                                    </Button>
-                                </div>
-                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                                    {ecomHistory.map((item) => (
-                                        <button
-                                            key={item.id}
-                                            type="button"
-                                            onClick={() => navigate("/ecom")}
-                                            className="group flex items-center gap-3 rounded-xl border border-border/80 bg-background/60 p-2.5 text-left transition hover:border-primary/40 hover:bg-background"
-                                        >
-                                            <div className="size-12 shrink-0 overflow-hidden rounded-lg border border-border bg-secondary/50">
-                                                {ecomCovers[item.id] ? (
-                                                    <img src={ecomCovers[item.id]} alt={item.title} className="size-full object-cover" />
-                                                ) : (
-                                                    <div className="flex size-full items-center justify-center text-muted-foreground">
-                                                        <Sparkles className="size-4" />
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <div className="min-w-0 flex-1">
-                                                <div className="truncate text-xs font-medium text-foreground">{item.title}</div>
-                                                <div className="mt-1 text-[11px] text-muted-foreground">
-                                                    已成图 {item.successShots}/{item.totalShots} · {formatRelativeTime(item.updatedAt)}
+                            <div className="flex items-center gap-2">
+                                <Select
+                                    size="small"
+                                    value={ratio}
+                                    onChange={setRatio}
+                                    options={RATIO_OPTIONS}
+                                    style={{ width: 76 }}
+                                    variant="filled"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={handleStartCreate}
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-4 text-xs font-semibold text-background transition hover:opacity-88 active:scale-[0.98]"
+                                >
+                                    <span>开始创作</span>
+                                    <ArrowRight className="size-3.5" />
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 极简快捷辅助入口 */}
+                    <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
+                        <button
+                            type="button"
+                            onClick={() => openNewCanvasWithPrompt("")}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/60 px-3 py-1 transition hover:border-foreground/30 hover:text-foreground"
+                        >
+                            <Plus className="size-3" />
+                            <span>新建空白画布</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate("/batch")}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/60 px-3 py-1 transition hover:border-foreground/30 hover:text-foreground"
+                        >
+                            <Layers className="size-3" />
+                            <span>多图批量出图</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate("/ecom")}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/60 px-3 py-1 transition hover:border-foreground/30 hover:text-foreground"
+                        >
+                            <ShoppingBag className="size-3" />
+                            <span>1,173 套电商套图库</span>
+                        </button>
+                    </div>
+                </section>
+
+                {/* 最近项目（带真实封面预览卡片） */}
+                {recentWorks.length > 0 ? (
+                    <section className="space-y-4">
+                        <div className="flex items-center justify-between">
+                            <h2 className="text-[15px] font-semibold tracking-tight text-foreground">最近项目</h2>
+                            <button
+                                type="button"
+                                onClick={() => navigate("/canvas")}
+                                className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground transition hover:text-foreground"
+                            >
+                                <span>查看全部</span>
+                                <ArrowRight className="size-3.5" />
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                            {recentWorks.map((item) => (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={item.onOpen}
+                                    className="apple-card group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card text-left hover:border-foreground/25"
+                                >
+                                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-secondary/70">
+                                        {item.coverUrl ? (
+                                            <img
+                                                src={item.coverUrl}
+                                                alt={item.title}
+                                                className="size-full object-cover transition duration-500 group-hover:scale-[1.03]"
+                                            />
+                                        ) : (
+                                            <div
+                                                className="flex size-full items-center justify-center text-muted-foreground/50"
+                                                style={{
+                                                    backgroundImage:
+                                                        "radial-gradient(circle, currentColor 1px, transparent 1px)",
+                                                    backgroundSize: "16px 16px",
+                                                }}
+                                            >
+                                                <div className="flex size-10 items-center justify-center rounded-xl border border-border bg-card/90 text-muted-foreground shadow-xs">
+                                                    {item.kind === "ecom" ? <ShoppingBag className="size-4" /> : <Maximize2 className="size-4" />}
                                                 </div>
                                             </div>
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                        ) : null}
+                                        )}
+                                        <span className="absolute left-2.5 top-2.5 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
+                                            {item.kind === "ecom" ? "商品套图" : "无限画布"}
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-col gap-1 px-3.5 py-3">
+                                        <div className="truncate text-sm font-medium text-foreground">{item.title}</div>
+                                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                            <span className="truncate">{item.subtitle}</span>
+                                            <span className="inline-flex shrink-0 items-center gap-1">
+                                                <Clock className="size-3" />
+                                                {item.updatedAt ? formatRelativeTime(item.updatedAt) : "刚刚"}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
                     </section>
                 ) : null}
 
-                {/* 灵感提示词画廊 */}
-                <section className="space-y-4 pb-10">
-                    <div className="flex flex-wrap items-end justify-between gap-3">
-                        <div>
-                            <h2 className="text-lg font-semibold tracking-tight text-foreground">{t("home.showcaseTitle")}</h2>
-                            <p className="mt-1 text-xs text-muted-foreground">{t("home.showcaseDescription")}</p>
+                {/* 灵感与套图精选（无边框高清瀑布流 + 悬停一键做同款 / 进画布） */}
+                <section className="space-y-4 pb-12">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <h2 className="text-[15px] font-semibold tracking-tight text-foreground">灵感与视觉精选</h2>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {availableTags.map((tag) => {
+                                    const active = tag === activeTag;
+                                    return (
+                                        <button
+                                            key={tag}
+                                            type="button"
+                                            onClick={() => setActiveTag(tag)}
+                                            className={cn(
+                                                "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition",
+                                                active
+                                                    ? "bg-foreground text-background"
+                                                    : "bg-secondary/80 text-muted-foreground hover:bg-accent hover:text-foreground",
+                                            )}
+                                        >
+                                            {tag}
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
-                        <Button type="link" onClick={() => navigate("/prompts")} icon={<ArrowRight className="size-4" />} iconPlacement="end">
-                            {t("home.viewPrompts")}
-                        </Button>
+
+                        <button
+                            type="button"
+                            onClick={() => navigate("/prompts")}
+                            className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground transition hover:text-foreground"
+                        >
+                            <span>{t("home.viewPrompts")}</span>
+                            <ArrowRight className="size-3.5" />
+                        </button>
                     </div>
-                    <div className="grid auto-rows-[210px] gap-4 md:grid-cols-4">
-                        {promptShowcase.map((item, index) => (
-                            <button
+
+                    <div className="columns-2 gap-4 space-y-4 sm:columns-3 lg:columns-4 xl:columns-5">
+                        {filteredShowcase.map((item, index) => (
+                            <div
                                 key={item.id}
-                                type="button"
-                                onClick={() => {
-                                    setPreviewIndex(index);
-                                    setPreviewOpen(true);
-                                }}
-                                className={cn(
-                                    "apple-card group relative cursor-pointer overflow-hidden rounded-2xl border border-border bg-card text-left",
-                                    index === 0 && "md:col-span-2 md:row-span-2",
-                                    index === 3 && "md:col-span-2",
-                                )}
+                                className="group relative break-inside-avoid overflow-hidden rounded-2xl bg-card"
                             >
-                                <img src={item.coverUrl} alt={item.title} className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
-                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent p-4 text-white">
-                                    <div className="mb-1.5 flex flex-wrap gap-1.5">
-                                        {item.tags.slice(0, 2).map((tag) => (
-                                            <Tag key={tag} variant="filled" className="m-0 rounded-full bg-white/15 px-2 text-[11px] text-white backdrop-blur">
-                                                {tag}
-                                            </Tag>
-                                        ))}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setPreviewIndex(index);
+                                        setPreviewOpen(true);
+                                    }}
+                                    className="block w-full cursor-pointer overflow-hidden text-left"
+                                >
+                                    <img
+                                        src={item.coverUrl}
+                                        alt={item.title}
+                                        loading="lazy"
+                                        className="block w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+                                    />
+                                </button>
+
+                                {/* 悬停浮现毛玻璃操作栏：做同款 + 进画布 */}
+                                <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-black/82 via-black/45 to-transparent p-3.5 opacity-0 transition duration-200 group-hover:opacity-100">
+                                    <div className="line-clamp-1 text-xs font-medium text-white">{item.title}</div>
+                                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-white/75">{item.prompt}</p>
+                                    <div className="pointer-events-auto mt-2.5 flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                navigate("/image", { state: { prefillPrompt: item.prompt } });
+                                            }}
+                                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-full bg-white px-2.5 py-1.5 text-[11px] font-semibold text-black transition hover:bg-white/90"
+                                        >
+                                            <Sparkles className="size-3" />
+                                            <span>做同款</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                openNewCanvasWithPrompt(item.prompt);
+                                            }}
+                                            className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-full border border-white/25 bg-black/45 px-2.5 py-1.5 text-[11px] font-medium text-white backdrop-blur-md transition hover:bg-black/65"
+                                        >
+                                            <span>进画布</span>
+                                            <ArrowUpRight className="size-3" />
+                                        </button>
                                     </div>
-                                    <h3 className="text-sm font-medium">{item.title}</h3>
-                                    <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-white/75">{item.prompt}</p>
                                 </div>
-                            </button>
+                            </div>
                         ))}
                     </div>
                 </section>
@@ -337,7 +488,7 @@ export default function IndexPage() {
                 }}
             >
                 <div className="hidden">
-                    {promptShowcase.map((item) => (
+                    {filteredShowcase.map((item) => (
                         <Image key={item.id} src={item.coverUrl} alt={item.title} />
                     ))}
                 </div>

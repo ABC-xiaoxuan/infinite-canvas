@@ -1,58 +1,58 @@
 import type { ThemeConfig } from "antd";
 import { theme as antdTheme } from "antd";
 
-/** Apple HIG 语义层级 × 工作室极简靛蓝配色（正文与链接保持纯粹中性墨黑/纯白） */
-const studioIndigo = {
+/** 极简黑白画廊双主题（Lovart 暗黑工作室 × Krea/Recraft 极净黑白亮色） */
+const monochromeStudio = {
     light: {
-        primary: "#4f46e5",
-        primaryHover: "#4338ca",
-        primaryActive: "#3730a3",
+        primary: "#0a0a0a",
+        primaryHover: "#262629",
+        primaryActive: "#000000",
         primaryText: "#ffffff",
-        bgLayout: "#f5f5f7",
+        bgLayout: "#ffffff",
         bgContainer: "#ffffff",
-        inputBg: "#fbfbfd",
+        inputBg: "#f9f9fb",
         elevatedBg: "#ffffff",
-        border: "rgba(60, 60, 67, 0.13)",
-        borderSecondary: "rgba(60, 60, 67, 0.08)",
-        text: "#1d1d1f",
-        textSecondary: "#6e6e73",
-        itemHoverBg: "rgba(60, 60, 67, 0.06)",
-        itemSelectedBg: "rgba(79, 70, 229, 0.09)",
-        itemSelectedHoverBg: "rgba(79, 70, 229, 0.14)",
-        itemSelectedText: "#1d1d1f",
-        linkText: "#1d1d1f",
+        border: "rgba(10, 10, 14, 0.11)",
+        borderSecondary: "rgba(10, 10, 14, 0.07)",
+        text: "#0a0a0a",
+        textSecondary: "#6b6b73",
+        itemHoverBg: "rgba(10, 10, 14, 0.05)",
+        itemSelectedBg: "rgba(10, 10, 14, 0.08)",
+        itemSelectedHoverBg: "rgba(10, 10, 14, 0.12)",
+        itemSelectedText: "#0a0a0a",
+        linkText: "#0a0a0a",
         linkHover: "#000000",
-        tableSelectedBg: "rgba(79, 70, 229, 0.06)",
-        tableSelectedHoverBg: "rgba(79, 70, 229, 0.1)",
-        segmentedTrackBg: "#eceef2",
+        tableSelectedBg: "rgba(10, 10, 14, 0.05)",
+        tableSelectedHoverBg: "rgba(10, 10, 14, 0.08)",
+        segmentedTrackBg: "#f2f2f5",
         segmentedItemSelectedBg: "#ffffff",
         success: "#248a3d",
         warning: "#d97706",
-        error: "#ff3b30",
+        error: "#e5484d",
     },
     dark: {
-        primary: "#6366f1",
-        primaryHover: "#818cf8",
-        primaryActive: "#4f46e5",
-        primaryText: "#ffffff",
-        bgLayout: "#111216",
-        bgContainer: "#1a1c22",
-        inputBg: "#14161c",
-        elevatedBg: "#22252e",
-        border: "rgba(255, 255, 255, 0.11)",
-        borderSecondary: "rgba(255, 255, 255, 0.07)",
+        primary: "#f5f5f7",
+        primaryHover: "#ffffff",
+        primaryActive: "#dcdce2",
+        primaryText: "#0b0b0d",
+        bgLayout: "#0b0b0d",
+        bgContainer: "#141417",
+        inputBg: "#101013",
+        elevatedBg: "#1a1a1f",
+        border: "rgba(255, 255, 255, 0.1)",
+        borderSecondary: "rgba(255, 255, 255, 0.06)",
         text: "#f5f5f7",
-        textSecondary: "#98989f",
+        textSecondary: "#8e8e93",
         itemHoverBg: "rgba(255, 255, 255, 0.07)",
-        itemSelectedBg: "rgba(99, 102, 241, 0.16)",
-        itemSelectedHoverBg: "rgba(99, 102, 241, 0.22)",
-        itemSelectedText: "#f5f5f7",
+        itemSelectedBg: "rgba(255, 255, 255, 0.12)",
+        itemSelectedHoverBg: "rgba(255, 255, 255, 0.16)",
+        itemSelectedText: "#ffffff",
         linkText: "#f5f5f7",
         linkHover: "#ffffff",
-        tableSelectedBg: "rgba(99, 102, 241, 0.12)",
-        tableSelectedHoverBg: "rgba(99, 102, 241, 0.18)",
-        segmentedTrackBg: "#13151b",
-        segmentedItemSelectedBg: "#2a2e39",
+        tableSelectedBg: "rgba(255, 255, 255, 0.08)",
+        tableSelectedHoverBg: "rgba(255, 255, 255, 0.12)",
+        segmentedTrackBg: "#111114",
+        segmentedItemSelectedBg: "#242429",
         success: "#30d158",
         warning: "#ff9f0a",
         error: "#ff453a",
@@ -60,7 +60,7 @@ const studioIndigo = {
 };
 
 export function getAntThemeConfig(dark: boolean): ThemeConfig {
-    const color = dark ? studioIndigo.dark : studioIndigo.light;
+    const color = dark ? monochromeStudio.dark : monochromeStudio.light;
 
     return {
         algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
@@ -96,9 +96,10 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
         },
         components: {
             Button: {
+                primaryColor: color.primaryText,
                 primaryShadow: dark
-                    ? "0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18)"
-                    : "0 1px 2px rgba(79, 70, 229, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16)",
+                    ? "0 1px 2px rgba(0, 0, 0, 0.45)"
+                    : "0 1px 2px rgba(0, 0, 0, 0.16)",
                 defaultShadow: "none",
                 borderRadius: 10,
                 borderRadiusLG: 12,
@@ -106,13 +107,13 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
             },
             Input: {
                 colorBgContainer: color.inputBg,
-                activeShadow: dark ? "0 0 0 2px rgba(99, 102, 241, 0.28)" : "0 0 0 2px rgba(79, 70, 229, 0.18)",
+                activeShadow: dark ? "0 0 0 2px rgba(255, 255, 255, 0.16)" : "0 0 0 2px rgba(10, 10, 14, 0.12)",
                 borderRadius: 10,
                 borderRadiusLG: 12,
             },
             InputNumber: {
                 colorBgContainer: color.inputBg,
-                activeShadow: dark ? "0 0 0 2px rgba(99, 102, 241, 0.28)" : "0 0 0 2px rgba(79, 70, 229, 0.18)",
+                activeShadow: dark ? "0 0 0 2px rgba(255, 255, 255, 0.16)" : "0 0 0 2px rgba(10, 10, 14, 0.12)",
                 borderRadius: 10,
             },
             Select: {
@@ -160,10 +161,10 @@ export function getAntThemeConfig(dark: boolean): ThemeConfig {
                 itemHoverBg: color.itemHoverBg,
                 itemSelectedBg: color.itemSelectedBg,
                 itemSelectedColor: color.itemSelectedText,
-                darkPopupBg: studioIndigo.dark.elevatedBg,
-                darkItemHoverBg: studioIndigo.dark.itemHoverBg,
-                darkItemSelectedBg: studioIndigo.dark.itemSelectedBg,
-                darkItemSelectedColor: studioIndigo.dark.itemSelectedText,
+                darkPopupBg: monochromeStudio.dark.elevatedBg,
+                darkItemHoverBg: monochromeStudio.dark.itemHoverBg,
+                darkItemSelectedBg: monochromeStudio.dark.itemSelectedBg,
+                darkItemSelectedColor: monochromeStudio.dark.itemSelectedText,
             },
             Table: {
                 rowSelectedBg: color.tableSelectedBg,
