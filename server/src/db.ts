@@ -114,6 +114,8 @@ for (const sql of [
     "ALTER TABLE users ADD COLUMN expires_at TEXT",
     "ALTER TABLE users ADD COLUMN last_login_at TEXT",
     "ALTER TABLE users ADD COLUMN daily_ai_limit INTEGER",
+    "ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'",
+    "ALTER TABLE users ADD COLUMN register_source TEXT NOT NULL DEFAULT 'admin'",
 ]) {
     try {
         db.exec(sql);
@@ -124,7 +126,20 @@ for (const sql of [
 db.exec(`CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
-);`);
+);
+CREATE TABLE IF NOT EXISTS invite_codes (
+    code TEXT PRIMARY KEY,
+    note TEXT NOT NULL DEFAULT '',
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    trial_days INTEGER NOT NULL DEFAULT 0,
+    daily_ai_limit INTEGER,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invite_codes_created ON invite_codes(created_at);`);
 
 // AI usage metadata: one row per proxied AI request. No prompt/response content, only counts, model, tokens and sizes.
 db.exec(`CREATE TABLE IF NOT EXISTS ai_usage (

@@ -586,7 +586,7 @@ export default {
     },
     
     auth: {
-        title: "登录 Infinite Canvas",
+        title: "登录无限画布",
         description: "模型配置与作品数据保存在服务器，换浏览器或设备登录后自动恢复。",
         username: "用户名",
         password: "密码",

@@ -4,21 +4,17 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 
 import { db, pruneExpiredSessions } from "../db";
 import { hashPassword, hashToken, newSessionToken, verifyPassword } from "../lib/hash";
-import { audit, getSetting } from "../lib/store";
+import {
+    checkRegisterRateLimit,
+    getRegistrationSettings,
+    getSiteAnnouncement,
+    validateAndConsumeInviteCode,
+} from "../lib/registration";
+import { audit } from "../lib/store";
 import { getUserQuotaStatus } from "../lib/usage-quota";
 import { SESSION_COOKIE, isUserExpired, sessionUser, type AuthUser } from "../middleware/auth";
 
 const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS || 30);
-const INVITE_CODE = process.env.INVITE_CODE || "";
-
-/** Invite code: environment variable is the fallback default; the admin-managed value in app_settings wins. */
-function inviteCode() {
-    return getSetting("invite_code") || INVITE_CODE;
-}
-
-function registrationOpen() {
-    return Boolean(inviteCode());
-}
 
 function sessionExpiry() {
     return new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
@@ -45,6 +41,12 @@ function publicUser(row: UserRow) {
     return { id: row.id, username: row.username, role: row.role };
 }
 
+function clientIp(c: Context): string {
+    const forwarded = c.req.header("x-forwarded-for");
+    if (forwarded) return forwarded.split(",")[0].trim();
+    return c.req.header("x-real-ip")?.trim() || "unknown";
+}
+
 /** Login failure rate limit: max 10 per username per minute. */
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 function loginAllowed(key: string) {
@@ -60,10 +62,22 @@ function loginAllowed(key: string) {
 
 export const authRoutes = new Hono<{ Variables: { user: AuthUser } }>();
 
-/** True when no user exists yet; the frontend shows the admin setup form instead of login. */
+/** Public boot status: admin setup check, registration settings, and optional site announcement. */
 authRoutes.get("/status", (c) => {
     const count = (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
-    return c.json({ ok: true, data: { needsSetup: count === 0, registrationOpen: registrationOpen() } });
+    const reg = getRegistrationSettings();
+    const announcement = getSiteAnnouncement();
+    return c.json({
+        ok: true,
+        data: {
+            needsSetup: count === 0,
+            registrationOpen: reg.mode !== "closed",
+            registrationMode: reg.mode,
+            requireApproval: reg.requireApproval,
+            welcomeNotice: reg.welcomeNotice,
+            announcement: announcement.enabled && announcement.text ? announcement : null,
+        },
+    });
 });
 
 authRoutes.post("/setup", async (c) => {
@@ -74,33 +88,70 @@ authRoutes.post("/setup", async (c) => {
     const password = body.password || "";
     if (!/^[a-zA-Z0-9_-]{2,32}$/.test(username)) return c.json({ ok: false, error: "invalid-username" }, 400);
     if (password.length < 6) return c.json({ ok: false, error: "invalid-password" }, 400);
-    db.prepare("INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, 'admin', ?)").run(
-        crypto.randomUUID(),
-        username,
-        hashPassword(password),
-        new Date().toISOString(),
-    );
+    db.prepare(
+        "INSERT INTO users (id, username, password_hash, role, approval_status, register_source, created_at) VALUES (?, ?, ?, 'admin', 'approved', 'setup', ?)",
+    ).run(crypto.randomUUID(), username, hashPassword(password), new Date().toISOString());
     return c.json({ ok: true, data: {} }, 201);
 });
 
 authRoutes.post("/register", async (c) => {
-    if (!registrationOpen()) return c.json({ ok: false, error: "registration-closed" }, 403);
+    const settings = getRegistrationSettings();
+    if (settings.mode === "closed") return c.json({ ok: false, error: "registration-closed" }, 403);
+
     const body = await c.req.json<{ username?: string; password?: string; inviteCode?: string }>();
-    if (body.inviteCode !== inviteCode()) return c.json({ ok: false, error: "invalid-invite-code" }, 403);
     const username = body.username?.trim() || "";
     const password = body.password || "";
+    const suppliedCode = (body.inviteCode || "").trim();
+
     if (!/^[a-zA-Z0-9_-]{2,32}$/.test(username)) return c.json({ ok: false, error: "invalid-username" }, 400);
     if (password.length < 6) return c.json({ ok: false, error: "invalid-password" }, 400);
+
+    const ip = clientIp(c);
+    if (!checkRegisterRateLimit(ip, settings.maxPerIpPerHour)) {
+        return c.json({ ok: false, error: "too-many-registrations" }, 429);
+    }
+
     const exists = db.prepare("SELECT 1 FROM users WHERE username = ?").get(username);
     if (exists) return c.json({ ok: false, error: "username-taken" }, 409);
-    db.prepare("INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, 'user', ?)").run(
-        crypto.randomUUID(),
-        username,
-        hashPassword(password),
-        new Date().toISOString(),
-    );
-    audit(username, "register", username);
-    return c.json({ ok: true, data: {} }, 201);
+
+    if (settings.mode === "invite" && !suppliedCode) {
+        return c.json({ ok: false, error: "invalid-invite-code" }, 403);
+    }
+
+    let registerSource = "self";
+    let trialDays = settings.defaultTrialDays;
+    let dailyAiLimit = settings.defaultDailyAiLimit;
+
+    const approvalStatus = settings.requireApproval ? "pending" : "approved";
+    const now = Date.now();
+    const createdAt = new Date(now).toISOString();
+
+    const runRegister = db.transaction(() => {
+        if (settings.mode === "invite" || suppliedCode) {
+            const consumed = validateAndConsumeInviteCode(suppliedCode);
+            if (!consumed.ok) {
+                return consumed;
+            }
+            registerSource = consumed.source;
+            if (consumed.trialDays > 0) trialDays = consumed.trialDays;
+            if (consumed.dailyAiLimit !== null) dailyAiLimit = consumed.dailyAiLimit;
+        }
+
+        const expiresAt = trialDays > 0 ? new Date(now + trialDays * 24 * 60 * 60 * 1000).toISOString() : null;
+        db.prepare(
+            `INSERT INTO users (id, username, password_hash, role, disabled, note, expires_at, daily_ai_limit, approval_status, register_source, created_at)
+             VALUES (?, ?, ?, 'user', 0, '', ?, ?, ?, ?, ?)`,
+        ).run(crypto.randomUUID(), username, hashPassword(password), expiresAt, dailyAiLimit, approvalStatus, registerSource, createdAt);
+        return { ok: true as const };
+    });
+
+    const result = runRegister();
+    if (!result.ok) {
+        return c.json({ ok: false, error: result.error }, 403);
+    }
+
+    audit(username, "register", username, `source:${registerSource};status:${approvalStatus}`);
+    return c.json({ ok: true, data: { status: approvalStatus } }, 201);
 });
 
 authRoutes.post("/login", async (c) => {
@@ -108,20 +159,30 @@ authRoutes.post("/login", async (c) => {
     const body = await c.req.json<{ username?: string; password?: string }>();
     const username = body.username?.trim() || "";
     if (!loginAllowed(username)) return c.json({ ok: false, error: "too-many-attempts" }, 429);
-    const row = db.prepare("SELECT id, username, role, password_hash, disabled, expires_at FROM users WHERE username = ?").get(username) as
-        | (UserRow & { password_hash: string; disabled: number; expires_at: string | null })
+    const row = db
+        .prepare("SELECT id, username, role, password_hash, disabled, expires_at, approval_status FROM users WHERE username = ?")
+        .get(username) as
+        | (UserRow & { password_hash: string; disabled: number; expires_at: string | null; approval_status: string })
         | undefined;
-    if (!row || row.disabled) {
-        audit(username, row?.disabled ? "login_disabled" : "login_failed", username);
-        return c.json({ ok: false, error: row?.disabled ? "account-disabled" : "invalid-credentials" }, 401);
+    if (!row || !verifyPassword(body.password || "", row.password_hash)) {
+        audit(username, "login_failed", username);
+        return c.json({ ok: false, error: "invalid-credentials" }, 401);
+    }
+    if (row.approval_status === "pending") {
+        audit(username, "login_pending", username);
+        return c.json({ ok: false, error: "account-pending" }, 403);
+    }
+    if (row.approval_status === "rejected") {
+        audit(username, "login_rejected", username);
+        return c.json({ ok: false, error: "account-rejected" }, 403);
+    }
+    if (row.disabled) {
+        audit(username, "login_disabled", username);
+        return c.json({ ok: false, error: "account-disabled" }, 401);
     }
     if (isUserExpired(row.expires_at)) {
         audit(username, "login_expired", username);
         return c.json({ ok: false, error: "account-expired" }, 401);
-    }
-    if (!verifyPassword(body.password || "", row.password_hash)) {
-        audit(username, "login_failed", username);
-        return c.json({ ok: false, error: "invalid-credentials" }, 401);
     }
     db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(new Date().toISOString(), row.id);
     issueSession(c, row.id);

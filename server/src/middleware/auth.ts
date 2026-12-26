@@ -19,6 +19,7 @@ export function sessionUser(token: string | undefined): AuthUser | null {
         .prepare(
             `SELECT u.id, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0
+               AND u.approval_status = 'approved'
                AND (u.expires_at IS NULL OR u.expires_at > ?)`,
         )
         .get(hashToken(token), nowIso, nowIso) as AuthUser | undefined;

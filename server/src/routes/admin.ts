@@ -16,6 +16,15 @@ import {
     roundCurrency,
     saveModelPricingConfig,
 } from "../lib/model-pricing";
+import {
+    generateInviteCode,
+    getRegistrationSettings,
+    getSiteAnnouncement,
+    saveRegistrationSettings,
+    saveSiteAnnouncement,
+    serializeInviteCode,
+    type InviteCodeRow,
+} from "../lib/registration";
 import { audit, deleteSetting, getSetting, setSetting } from "../lib/store";
 import {
     beijingDayKey,
@@ -38,6 +47,8 @@ type UserRow = {
     expires_at: string | null;
     last_login_at: string | null;
     daily_ai_limit: number | null;
+    approval_status: string;
+    register_source: string;
     created_at: string;
 };
 
@@ -100,7 +111,7 @@ adminRoutes.get("/users", (c) => {
     const todayKey = beijingDayKey();
     const globalLimit = getGlobalDailyAiLimit();
     const rows = db
-        .prepare("SELECT id, username, role, disabled, note, expires_at, last_login_at, daily_ai_limit, created_at FROM users ORDER BY created_at ASC")
+        .prepare("SELECT id, username, role, disabled, note, expires_at, last_login_at, daily_ai_limit, approval_status, register_source, created_at FROM users ORDER BY created_at DESC")
         .all() as UserRow[];
     const counts = db.prepare("SELECT user_id, COUNT(*) AS projects FROM canvas_projects WHERE deleted_at IS NULL GROUP BY user_id").all() as Array<{ user_id: string; projects: number }>;
     const configRows = db.prepare("SELECT user_id FROM configs").all() as Array<{ user_id: string }>;
@@ -124,6 +135,8 @@ adminRoutes.get("/users", (c) => {
             dailyAiLimit: row.daily_ai_limit,
             effectiveDailyLimit: resolved.unlimited ? 0 : resolved.limit,
             limitSource: resolved.source,
+            approvalStatus: row.approval_status || "approved",
+            registerSource: row.register_source || "admin",
             todayAiCalls: todayMap.get(row.id) || 0,
             createdAt: row.created_at,
             projects: projectMap.get(row.id) || 0,
@@ -508,6 +521,247 @@ adminRoutes.put("/model-config", async (c) => {
     const modelCount = saved.channels.reduce((sum, ch) => sum + ch.models.length, 0);
     audit(admin.username, "admin_update_global_model_config", "global", `channels:${saved.channels.length};models:${modelCount}`);
     return c.json({ ok: true, data: { config: saved, initialized: true } });
+});
+
+adminRoutes.post("/users/:id/approve", (c) => {
+    const target = db.prepare("SELECT id, username FROM users WHERE id = ?").get(c.req.param("id")) as { id: string; username: string } | undefined;
+    if (!target) return c.json({ ok: false, error: "not-found" }, 404);
+    db.prepare("UPDATE users SET approval_status = 'approved', disabled = 0 WHERE id = ?").run(target.id);
+    audit((c.get("user") as AuthUser).username, "admin_approve_user", target.username);
+    return c.json({ ok: true, data: {} });
+});
+
+adminRoutes.post("/users/:id/reject", (c) => {
+    const target = db.prepare("SELECT id, username, role FROM users WHERE id = ?").get(c.req.param("id")) as
+        | { id: string; username: string; role: string }
+        | undefined;
+    if (!target) return c.json({ ok: false, error: "not-found" }, 404);
+    if (target.role === "admin") return c.json({ ok: false, error: "last-admin" }, 409);
+    db.prepare("UPDATE users SET approval_status = 'rejected', disabled = 1 WHERE id = ?").run(target.id);
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(target.id);
+    audit((c.get("user") as AuthUser).username, "admin_reject_user", target.username);
+    return c.json({ ok: true, data: {} });
+});
+
+adminRoutes.post("/users/bulk", async (c) => {
+    const admin = c.get("user") as AuthUser;
+    const body = await c.req.json<{
+        ids?: string[];
+        action?: "approve" | "enable" | "disable" | "extend_days" | "set_expires" | "set_daily_limit";
+        days?: number;
+        expiresAt?: string | null;
+        dailyAiLimit?: number | null;
+    }>();
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0))] : [];
+    if (!ids.length) return c.json({ ok: false, error: "empty-selection" }, 400);
+    const action = body.action;
+    if (!action) return c.json({ ok: false, error: "invalid-action" }, 400);
+
+    let parsedExpires: string | null = null;
+    if (action === "set_expires") {
+        const parsed = parseExpiresAt(body.expiresAt);
+        if (!parsed.ok) return c.json({ ok: false, error: "invalid-expires-at" }, 400);
+        parsedExpires = parsed.value;
+    }
+
+    let parsedLimit: number | null = null;
+    if (action === "set_daily_limit") {
+        const parsed = parseUserDailyAiLimit(body.dailyAiLimit);
+        if (!parsed.ok) return c.json({ ok: false, error: "invalid-daily-limit" }, 400);
+        parsedLimit = parsed.value;
+    }
+
+    const days = action === "extend_days" ? Math.max(1, Math.min(3650, Math.floor(Number(body.days) || 0))) : 0;
+    if (action === "extend_days" && days <= 0) return c.json({ ok: false, error: "invalid-days" }, 400);
+
+    let affected = 0;
+    const tx = db.transaction(() => {
+        for (const id of ids) {
+            const row = db
+                .prepare("SELECT id, username, role, disabled, expires_at FROM users WHERE id = ?")
+                .get(id) as { id: string; username: string; role: string; disabled: number; expires_at: string | null } | undefined;
+            if (!row) continue;
+            if (action === "approve") {
+                db.prepare("UPDATE users SET approval_status = 'approved', disabled = 0 WHERE id = ?").run(id);
+                affected += 1;
+            } else if (action === "enable") {
+                db.prepare("UPDATE users SET disabled = 0, approval_status = 'approved' WHERE id = ?").run(id);
+                affected += 1;
+            } else if (action === "disable") {
+                if (row.role === "admin" && !row.disabled && !isUserExpired(row.expires_at) && activeAdminCount() <= 1) {
+                    continue;
+                }
+                db.prepare("UPDATE users SET disabled = 1 WHERE id = ?").run(id);
+                db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+                affected += 1;
+            } else if (action === "extend_days") {
+                const baseMs = row.expires_at && new Date(row.expires_at).getTime() > Date.now() ? new Date(row.expires_at).getTime() : Date.now();
+                const nextIso = new Date(baseMs + days * 24 * 60 * 60 * 1000).toISOString();
+                db.prepare("UPDATE users SET expires_at = ? WHERE id = ?").run(nextIso, id);
+                affected += 1;
+            } else if (action === "set_expires") {
+                if (row.role === "admin" && parsedExpires && isUserExpired(parsedExpires) && activeAdminCount() <= 1) {
+                    continue;
+                }
+                db.prepare("UPDATE users SET expires_at = ? WHERE id = ?").run(parsedExpires, id);
+                affected += 1;
+            } else if (action === "set_daily_limit") {
+                db.prepare("UPDATE users SET daily_ai_limit = ? WHERE id = ?").run(parsedLimit, id);
+                affected += 1;
+            }
+        }
+    });
+    tx();
+    audit(admin.username, `admin_bulk_${action}`, `count:${affected}`, `requested:${ids.length}`);
+    return c.json({ ok: true, data: { affected } });
+});
+
+adminRoutes.get("/registration-settings", (c) => {
+    return c.json({
+        ok: true,
+        data: {
+            settings: getRegistrationSettings(),
+            legacyInviteCode: getSetting("invite_code") || "",
+        },
+    });
+});
+
+adminRoutes.put("/registration-settings", async (c) => {
+    const admin = c.get("user") as AuthUser;
+    const body = await c.req.json<{
+        mode?: "closed" | "invite" | "open";
+        requireApproval?: boolean;
+        defaultTrialDays?: number;
+        defaultDailyAiLimit?: number | null;
+        maxPerIpPerHour?: number;
+        welcomeNotice?: string;
+    }>();
+    const saved = saveRegistrationSettings(body);
+    audit(admin.username, "admin_update_registration_settings", saved.mode, `approval:${saved.requireApproval};trial:${saved.defaultTrialDays}`);
+    return c.json({ ok: true, data: { settings: saved } });
+});
+
+adminRoutes.get("/announcement", (c) => {
+    return c.json({ ok: true, data: { announcement: getSiteAnnouncement() } });
+});
+
+adminRoutes.put("/announcement", async (c) => {
+    const admin = c.get("user") as AuthUser;
+    const body = await c.req.json<{ enabled?: boolean; text?: string; tone?: "info" | "warning" }>();
+    const saved = saveSiteAnnouncement(body);
+    audit(admin.username, "admin_update_announcement", saved.enabled ? "enabled" : "disabled", saved.text.slice(0, 60));
+    return c.json({ ok: true, data: { announcement: saved } });
+});
+
+adminRoutes.get("/invite-codes", (c) => {
+    const rows = db.prepare("SELECT * FROM invite_codes ORDER BY created_at DESC").all() as InviteCodeRow[];
+    return c.json({ ok: true, data: { codes: rows.map(serializeInviteCode) } });
+});
+
+adminRoutes.post("/invite-codes", async (c) => {
+    const admin = c.get("user") as AuthUser;
+    const body = await c.req.json<{
+        count?: number;
+        customCode?: string;
+        prefix?: string;
+        note?: string;
+        maxUses?: number;
+        expiresAt?: string | null;
+        trialDays?: number;
+        dailyAiLimit?: number | null;
+    }>();
+    const note = normalizeNote(body.note);
+    const maxUses = Math.max(0, Math.min(100000, Math.floor(Number(body.maxUses ?? 1) || 0)));
+    const trialDays = Math.max(0, Math.min(3650, Math.floor(Number(body.trialDays ?? 0) || 0)));
+    const parsedExp = parseExpiresAt(body.expiresAt);
+    if (!parsedExp.ok) return c.json({ ok: false, error: "invalid-expires-at" }, 400);
+    const parsedLimit = parseUserDailyAiLimit(body.dailyAiLimit);
+    if (!parsedLimit.ok) return c.json({ ok: false, error: "invalid-daily-limit" }, 400);
+
+    const created: InviteCodeRow[] = [];
+    const nowIso = new Date().toISOString();
+    const customCode = (body.customCode || "").trim().toUpperCase();
+
+    if (customCode) {
+        if (!/^[A-Z0-9_-]{3,32}$/.test(customCode)) return c.json({ ok: false, error: "invalid-code-format" }, 400);
+        const exists = db.prepare("SELECT 1 FROM invite_codes WHERE code = ?").get(customCode);
+        if (exists) return c.json({ ok: false, error: "code-already-exists" }, 409);
+        const row: InviteCodeRow = {
+            code: customCode,
+            note,
+            max_uses: maxUses,
+            used_count: 0,
+            expires_at: parsedExp.value,
+            trial_days: trialDays,
+            daily_ai_limit: parsedLimit.value,
+            disabled: 0,
+            created_by: admin.username,
+            created_at: nowIso,
+        };
+        db.prepare(
+            `INSERT INTO invite_codes (code, note, max_uses, used_count, expires_at, trial_days, daily_ai_limit, disabled, created_by, created_at)
+             VALUES (?, ?, ?, 0, ?, ?, ?, 0, ?, ?)`,
+        ).run(row.code, row.note, row.max_uses, row.expires_at, row.trial_days, row.daily_ai_limit, row.created_by, row.created_at);
+        created.push(row);
+    } else {
+        const count = Math.max(1, Math.min(50, Math.floor(Number(body.count ?? 1) || 1)));
+        const insertStmt = db.prepare(
+            `INSERT INTO invite_codes (code, note, max_uses, used_count, expires_at, trial_days, daily_ai_limit, disabled, created_by, created_at)
+             VALUES (?, ?, ?, 0, ?, ?, ?, 0, ?, ?)`,
+        );
+        const tx = db.transaction(() => {
+            for (let i = 0; i < count; i += 1) {
+                let code = generateInviteCode(body.prefix || "");
+                let attempts = 0;
+                while (db.prepare("SELECT 1 FROM invite_codes WHERE code = ?").get(code) && attempts < 10) {
+                    code = generateInviteCode(body.prefix || "");
+                    attempts += 1;
+                }
+                const row: InviteCodeRow = {
+                    code,
+                    note,
+                    max_uses: maxUses,
+                    used_count: 0,
+                    expires_at: parsedExp.value,
+                    trial_days: trialDays,
+                    daily_ai_limit: parsedLimit.value,
+                    disabled: 0,
+                    created_by: admin.username,
+                    created_at: nowIso,
+                };
+                insertStmt.run(row.code, row.note, row.max_uses, row.expires_at, row.trial_days, row.daily_ai_limit, row.created_by, row.created_at);
+                created.push(row);
+            }
+        });
+        tx();
+    }
+
+    audit(admin.username, "admin_create_invite_codes", `count:${created.length}`, note);
+    return c.json({ ok: true, data: { codes: created.map(serializeInviteCode) } }, 201);
+});
+
+adminRoutes.patch("/invite-codes/:code", async (c) => {
+    const admin = c.get("user") as AuthUser;
+    const code = c.req.param("code");
+    const existing = db.prepare("SELECT * FROM invite_codes WHERE code = ?").get(code) as InviteCodeRow | undefined;
+    if (!existing) return c.json({ ok: false, error: "not-found" }, 404);
+    const body = await c.req.json<{ disabled?: boolean; note?: string; maxUses?: number }>();
+    const nextDisabled = body.disabled !== undefined ? (body.disabled ? 1 : 0) : existing.disabled;
+    const nextNote = body.note !== undefined ? normalizeNote(body.note) : existing.note;
+    const nextMaxUses =
+        body.maxUses !== undefined ? Math.max(0, Math.min(100000, Math.floor(Number(body.maxUses) || 0))) : existing.max_uses;
+    db.prepare("UPDATE invite_codes SET disabled = ?, note = ?, max_uses = ? WHERE code = ?").run(nextDisabled, nextNote, nextMaxUses, code);
+    audit(admin.username, "admin_update_invite_code", code, `disabled:${nextDisabled}`);
+    const updated = db.prepare("SELECT * FROM invite_codes WHERE code = ?").get(code) as InviteCodeRow;
+    return c.json({ ok: true, data: { code: serializeInviteCode(updated) } });
+});
+
+adminRoutes.delete("/invite-codes/:code", (c) => {
+    const admin = c.get("user") as AuthUser;
+    const code = c.req.param("code");
+    db.prepare("DELETE FROM invite_codes WHERE code = ?").run(code);
+    audit(admin.username, "admin_delete_invite_code", code);
+    return c.json({ ok: true, data: {} });
 });
 
 adminRoutes.get("/invite-code", (c) => {

@@ -25,11 +25,12 @@ import {
 } from "antd";
 import type { MenuProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Copy, Download, KeyRound, LogOut, MoreHorizontal, Pencil, RefreshCw, Search, Shield, Trash2, UserPlus, Users, Wand2 } from "lucide-react";
+import { Copy, Download, KeyRound, LogOut, MoreHorizontal, Pencil, RefreshCw, Search, Shield, Trash2, UserCheck, UserPlus, Users, UserX, Wand2 } from "lucide-react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
 import { AdminAiUsageTab } from "@/pages/admin/admin-ai-usage-tab";
 import { AdminModelConfigTab } from "@/pages/admin/admin-model-config-tab";
+import { AdminRegistrationTab } from "@/pages/admin/admin-registration-tab";
 import { serverFetch, serverJsonInit } from "@/services/api/server-client";
 
 type AdminUser = {
@@ -44,6 +45,8 @@ type AdminUser = {
     dailyAiLimit: number | null;
     effectiveDailyLimit: number;
     limitSource: "admin" | "user" | "global" | "none";
+    approvalStatus?: "approved" | "pending" | "rejected";
+    registerSource?: string;
     todayAiCalls: number;
     createdAt: string;
     projects: number;
@@ -239,7 +242,12 @@ function AdminUsersTab() {
     const [globalDailyLimit, setGlobalDailyLimit] = useState(0);
     const [loading, setLoading] = useState(false);
     const [searchText, setSearchText] = useState("");
-    const [statusFilter, setStatusFilter] = useState<"all" | "active" | "admin" | "expired" | "disabled">("all");
+    const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "active" | "admin" | "expired" | "disabled">("all");
+    const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
+    const [bulkLimitModalOpen, setBulkLimitModalOpen] = useState(false);
+    const [bulkLimitValue, setBulkLimitValue] = useState<number | null>(null);
+    const [bulkExtendModalOpen, setBulkExtendModalOpen] = useState(false);
+    const [bulkExtendDays, setBulkExtendDays] = useState<number>(30);
 
     // Create single user
     const [createOpen, setCreateOpen] = useState(false);
@@ -319,23 +327,40 @@ function AdminUsersTab() {
 
     const stats = useMemo(() => {
         const total = users.length;
-        const active = users.filter((u) => !u.disabled && !u.expired).length;
+        const pending = users.filter((u) => u.approvalStatus === "pending").length;
+        const active = users.filter((u) => u.approvalStatus !== "pending" && u.approvalStatus !== "rejected" && !u.disabled && !u.expired).length;
         const inactive = total - active;
         const configured = users.filter((u) => u.hasConfig).length;
-        return { total, active, inactive, configured };
+        return { total, pending, active, inactive, configured };
     }, [users]);
 
     const filteredUsers = useMemo(() => {
         const keyword = searchText.trim().toLowerCase();
         return users.filter((u) => {
-            if (statusFilter === "active" && (u.disabled || u.expired)) return false;
+            if (statusFilter === "pending" && u.approvalStatus !== "pending") return false;
+            if (statusFilter === "active" && (u.disabled || u.expired || u.approvalStatus === "pending" || u.approvalStatus === "rejected")) return false;
             if (statusFilter === "admin" && u.role !== "admin") return false;
             if (statusFilter === "expired" && !u.expired) return false;
             if (statusFilter === "disabled" && !u.disabled) return false;
             if (!keyword) return true;
-            return u.username.toLowerCase().includes(keyword) || (u.note || "").toLowerCase().includes(keyword);
+            return (
+                u.username.toLowerCase().includes(keyword) ||
+                (u.note || "").toLowerCase().includes(keyword) ||
+                (u.registerSource || "").toLowerCase().includes(keyword)
+            );
         });
     }, [users, searchText, statusFilter]);
+
+    const runBulkAction = async (payload: Record<string, unknown>, successText: string) => {
+        if (!selectedRowKeys.length) return;
+        const res = await act(
+            () => serverFetch<{ affected: number }>("/api/admin/users/bulk", serverJsonInit("POST", { ids: selectedRowKeys, ...payload })),
+        );
+        if (res) {
+            message.success(`${successText}（已处理 ${res.affected} 个账号）`);
+            setSelectedRowKeys([]);
+        }
+    };
 
     const batchPreviewItems = useMemo(() => {
         if (batchMode === "prefix") {
@@ -432,8 +457,16 @@ function AdminUsersTab() {
             width: 175,
             render: (_, record) => (
                 <div className="space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                        {record.disabled ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                        {record.approvalStatus === "pending" ? (
+                            <Tag color="processing" className="m-0">
+                                待审核
+                            </Tag>
+                        ) : record.approvalStatus === "rejected" ? (
+                            <Tag color="red" className="m-0">
+                                已驳回
+                            </Tag>
+                        ) : record.disabled ? (
                             <Tag color="red" className="m-0">
                                 已禁用
                             </Tag>
@@ -446,6 +479,15 @@ function AdminUsersTab() {
                                 正常
                             </Tag>
                         )}
+                        <Tag className="m-0 text-[10px]">
+                            {record.registerSource === "self"
+                                ? "自由注册"
+                                : record.registerSource?.startsWith("invite:")
+                                  ? `邀请码 ${record.registerSource.slice(7)}`
+                                  : record.registerSource === "setup"
+                                    ? "初始化"
+                                    : "后台创建"}
+                        </Tag>
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                         {record.expiresAt ? `至 ${formatDateTime(record.expiresAt)}` : "永久有效"}
@@ -572,28 +614,61 @@ function AdminUsersTab() {
 
                 return (
                     <Space size={6}>
-                        <Button
-                            size="small"
-                            icon={<Pencil className="size-3.5" />}
-                            onClick={() => {
-                                setEditTarget(record);
-                                setEditNote(record.note || "");
-                                setEditExpiry(record.expiresAt ? dayjs(record.expiresAt) : null);
-                                setEditDailyLimit(record.dailyAiLimit ?? null);
-                            }}
-                        >
-                            编辑
-                        </Button>
-                        <Button
-                            size="small"
-                            icon={<KeyRound className="size-3.5" />}
-                            onClick={() => {
-                                setResetTarget(record);
-                                resetForm.setFieldsValue({ password: generateStrongPassword() });
-                            }}
-                        >
-                            改密
-                        </Button>
+                        {record.approvalStatus === "pending" ? (
+                            <>
+                                <Button
+                                    size="small"
+                                    type="primary"
+                                    icon={<UserCheck className="size-3.5" />}
+                                    onClick={() =>
+                                        void act(
+                                            () => serverFetch(`/api/admin/users/${record.id}/approve`, serverJsonInit("POST", {})),
+                                            `已通过「${record.username}」的注册申请`,
+                                        )
+                                    }
+                                >
+                                    通过
+                                </Button>
+                                <Button
+                                    size="small"
+                                    danger
+                                    icon={<UserX className="size-3.5" />}
+                                    onClick={() =>
+                                        void act(
+                                            () => serverFetch(`/api/admin/users/${record.id}/reject`, serverJsonInit("POST", {})),
+                                            `已驳回「${record.username}」的注册申请`,
+                                        )
+                                    }
+                                >
+                                    驳回
+                                </Button>
+                            </>
+                        ) : (
+                            <>
+                                <Button
+                                    size="small"
+                                    icon={<Pencil className="size-3.5" />}
+                                    onClick={() => {
+                                        setEditTarget(record);
+                                        setEditNote(record.note || "");
+                                        setEditExpiry(record.expiresAt ? dayjs(record.expiresAt) : null);
+                                        setEditDailyLimit(record.dailyAiLimit ?? null);
+                                    }}
+                                >
+                                    编辑
+                                </Button>
+                                <Button
+                                    size="small"
+                                    icon={<KeyRound className="size-3.5" />}
+                                    onClick={() => {
+                                        setResetTarget(record);
+                                        resetForm.setFieldsValue({ password: generateStrongPassword() });
+                                    }}
+                                >
+                                    改密
+                                </Button>
+                            </>
+                        )}
                         <Dropdown trigger={["click"]} menu={{ items: moreItems }}>
                             <Button size="small" icon={<MoreHorizontal className="size-3.5" />} />
                         </Dropdown>
@@ -696,6 +771,7 @@ function AdminUsersTab() {
                         onChange={(val) => setStatusFilter(val as typeof statusFilter)}
                         options={[
                             { label: `全部 (${users.length})`, value: "all" },
+                            ...(stats.pending > 0 ? [{ label: `待审核 (${stats.pending})`, value: "pending" }] : [{ label: "待审核", value: "pending" }]),
                             { label: "正常", value: "active" },
                             { label: "管理员", value: "admin" },
                             { label: "已过期", value: "expired" },
@@ -703,8 +779,100 @@ function AdminUsersTab() {
                         ]}
                     />
                 </div>
-                <Table rowKey="id" columns={columns} dataSource={filteredUsers} loading={loading} pagination={{ pageSize: 20, hideOnSinglePage: true }} size="small" scroll={{ x: 960 }} />
+                {selectedRowKeys.length > 0 ? (
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/50 px-3 py-2 text-xs">
+                        <span className="font-medium text-foreground">已选中 {selectedRowKeys.length} 个账号</span>
+                        <Space wrap size={6}>
+                            <Button size="small" type="primary" onClick={() => void runBulkAction({ action: "approve" }, "已批量通过审核")}>
+                                批量通过审核
+                            </Button>
+                            <Button size="small" onClick={() => void runBulkAction({ action: "enable" }, "已批量启用")}>
+                                批量启用
+                            </Button>
+                            <Button size="small" danger onClick={() => void runBulkAction({ action: "disable" }, "已批量禁用并下线")}>
+                                批量禁用
+                            </Button>
+                            <Button size="small" onClick={() => setBulkExtendModalOpen(true)}>
+                                批量续期
+                            </Button>
+                            <Button
+                                size="small"
+                                onClick={() => {
+                                    setBulkLimitValue(null);
+                                    setBulkLimitModalOpen(true);
+                                }}
+                            >
+                                批量调日额度
+                            </Button>
+                            <Button size="small" type="text" onClick={() => setSelectedRowKeys([])}>
+                                取消选择
+                            </Button>
+                        </Space>
+                    </div>
+                ) : null}
+                <Table
+                    rowKey="id"
+                    rowSelection={{
+                        selectedRowKeys,
+                        onChange: (keys) => setSelectedRowKeys(keys.map(String)),
+                    }}
+                    columns={columns}
+                    dataSource={filteredUsers}
+                    loading={loading}
+                    pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                    size="small"
+                    scroll={{ x: 1020 }}
+                />
             </Card>
+
+            <Modal
+                title={`批量续期（已选 ${selectedRowKeys.length} 个账号）`}
+                open={bulkExtendModalOpen}
+                onCancel={() => setBulkExtendModalOpen(false)}
+                onOk={() => {
+                    setBulkExtendModalOpen(false);
+                    void runBulkAction({ action: "extend_days", days: bulkExtendDays }, `已批量续期 ${bulkExtendDays} 天`);
+                }}
+                okText="确认续期"
+                cancelText="取消"
+            >
+                <div className="space-y-2 py-2">
+                    <div className="text-xs text-muted-foreground">在原有效期（若已过期则从当前时间算起）基础上顺延指定天数：</div>
+                    <InputNumber
+                        min={1}
+                        max={3650}
+                        value={bulkExtendDays}
+                        onChange={(v) => setBulkExtendDays(Math.max(1, Number(v) || 30))}
+                        addonAfter="天"
+                        className="w-48"
+                    />
+                </div>
+            </Modal>
+
+            <Modal
+                title={`批量调整每日 AI 限额（已选 ${selectedRowKeys.length} 个账号）`}
+                open={bulkLimitModalOpen}
+                onCancel={() => setBulkLimitModalOpen(false)}
+                onOk={() => {
+                    setBulkLimitModalOpen(false);
+                    void runBulkAction({ action: "set_daily_limit", dailyAiLimit: bulkLimitValue }, "已批量更新每日调用限额");
+                }}
+                okText="确认保存"
+                cancelText="取消"
+            >
+                <div className="space-y-2 py-2">
+                    <div className="text-xs text-muted-foreground">留空表示沿用全员默认限额；填 0 表示不限制；填正整数表示单人每天最多调用次数：</div>
+                    <InputNumber
+                        min={0}
+                        max={100000}
+                        value={bulkLimitValue}
+                        placeholder="留空沿用全员默认"
+                        onChange={(v) => setBulkLimitValue(v === null || v === undefined ? null : Math.max(0, Math.floor(Number(v))))}
+                        addonAfter="次/天"
+                        className="w-56"
+                    />
+                </div>
+            </Modal>
 
             <Card size="small" title={t("admin.invite.title")}>
                 <Space wrap>
@@ -1226,10 +1394,11 @@ export default function AdminPage() {
     const { t } = useTranslation();
     const [searchParams, setSearchParams] = useSearchParams();
     const tabParam = searchParams.get("tab") || "users";
-    const validTabs = new Set(["users", "models", "usage", "ai-usage", "audit"]);
+    const validTabs = new Set(["users", "registration", "models", "usage", "ai-usage", "audit"]);
     const activeTab = validTabs.has(tabParam) ? tabParam : "users";
     const items = [
         { key: "users", label: t("admin.users.title"), children: <AdminUsersTab /> },
+        { key: "registration", label: "注册与运营", children: <AdminRegistrationTab /> },
         { key: "models", label: "模型与渠道", children: <AdminModelConfigTab /> },
         { key: "usage", label: t("admin.usage.title"), children: <AdminUsageTab /> },
         { key: "ai-usage", label: t("admin.ai.title"), children: <AdminAiUsageTab /> },

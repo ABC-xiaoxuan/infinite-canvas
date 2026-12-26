@@ -80,20 +80,35 @@ export type UserQuotaStatus = {
     globalLimit: number;
 };
 
+export type ServerAnnouncement = {
+    enabled: boolean;
+    text: string;
+    tone: "info" | "warning";
+};
+
+export type ServerStatus = {
+    needsSetup: boolean;
+    registrationOpen: boolean;
+    registrationMode?: "closed" | "invite" | "open";
+    requireApproval?: boolean;
+    welcomeNotice?: string;
+    announcement?: ServerAnnouncement | null;
+};
+
 type UserStore = {
     user: SessionUser | null;
     quota: UserQuotaStatus | null;
     /** null = not yet checked, true/false = auth status known */
     authChecked: boolean;
     /** server /api/auth/status payload */
-    serverStatus: { needsSetup: boolean; registrationOpen: boolean } | null;
+    serverStatus: ServerStatus | null;
     login: (username: string, password: string) => Promise<SessionUser>;
-    register: (username: string, password: string, inviteCode: string) => Promise<void>;
+    register: (username: string, password: string, inviteCode?: string) => Promise<{ status: "approved" | "pending" }>;
     setupAdmin: (username: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
     checkAuth: () => Promise<SessionUser | null>;
     refreshQuota: () => Promise<UserQuotaStatus | null>;
-    fetchServerStatus: () => Promise<{ needsSetup: boolean; registrationOpen: boolean }>;
+    fetchServerStatus: () => Promise<ServerStatus>;
     clearSession: () => void;
 };
 
@@ -111,8 +126,12 @@ export const useUserStore = create<UserStore>()((set) => ({
             .catch(() => undefined);
         return data.user;
     },
-    register: async (username, password, inviteCode) => {
-        await serverFetch("/api/auth/register", serverJsonInit("POST", { username, password, inviteCode }));
+    register: async (username, password, inviteCode = "") => {
+        const res = await serverFetch<{ status?: "approved" | "pending" }>(
+            "/api/auth/register",
+            serverJsonInit("POST", { username, password, inviteCode }),
+        );
+        return { status: res?.status === "pending" ? "pending" : "approved" };
     },
     setupAdmin: async (username, password) => {
         await serverFetch("/api/auth/setup", serverJsonInit("POST", { username, password }));
@@ -153,7 +172,7 @@ export const useUserStore = create<UserStore>()((set) => ({
         }
     },
     fetchServerStatus: async () => {
-        const data = await serverFetch<{ needsSetup: boolean; registrationOpen: boolean }>("/api/auth/status");
+        const data = await serverFetch<ServerStatus>("/api/auth/status");
         set({ serverStatus: data });
         return data;
     },
