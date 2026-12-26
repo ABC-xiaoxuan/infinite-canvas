@@ -77,14 +77,21 @@ function userCount() {
     return (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
 }
 
-function copyAdminConfigToUser(adminId: string, targetUserId: string): boolean {
+function resolveAdminSyncPayload(adminId: string): string | null {
+    const global = getGlobalModelConfig();
+    if (global.config) return JSON.stringify(global.config);
     const row = db.prepare("SELECT data FROM configs WHERE user_id = ?").get(adminId) as { data: string } | undefined;
-    if (!row) return false;
+    return row?.data || null;
+}
+
+function copyAdminConfigToUser(adminId: string, targetUserId: string): boolean {
+    const payload = resolveAdminSyncPayload(adminId);
+    if (!payload) return false;
     const now = new Date().toISOString();
     db.prepare(
         `INSERT INTO configs (user_id, data, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-    ).run(targetUserId, row.data, now);
+    ).run(targetUserId, payload, now);
     return true;
 }
 
@@ -327,8 +334,8 @@ adminRoutes.post("/users/:id/kick", (c) => {
 
 adminRoutes.post("/users/sync-config-all", (c) => {
     const admin = c.get("user") as AuthUser;
-    const row = db.prepare("SELECT data FROM configs WHERE user_id = ?").get(admin.id) as { data: string } | undefined;
-    if (!row) return c.json({ ok: false, error: "admin-config-missing" }, 400);
+    const payload = resolveAdminSyncPayload(admin.id);
+    if (!payload) return c.json({ ok: false, error: "admin-config-missing" }, 400);
     const targets = db.prepare("SELECT id FROM users WHERE id != ?").all(admin.id) as Array<{ id: string }>;
     const now = new Date().toISOString();
     const stmt = db.prepare(
@@ -337,7 +344,7 @@ adminRoutes.post("/users/sync-config-all", (c) => {
     );
     const tx = db.transaction(() => {
         for (const target of targets) {
-            stmt.run(target.id, row.data, now);
+            stmt.run(target.id, payload, now);
         }
     });
     tx();

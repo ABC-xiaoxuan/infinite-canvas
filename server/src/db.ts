@@ -63,12 +63,13 @@ CREATE TABLE IF NOT EXISTS assets (
     PRIMARY KEY (id, user_id)
 );
 CREATE TABLE IF NOT EXISTS files (
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     size INTEGER NOT NULL,
     mime TEXT NOT NULL,
     path TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
@@ -77,6 +78,34 @@ CREATE INDEX IF NOT EXISTS idx_generation_logs_user ON generation_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_assets_user ON assets(user_id);
 CREATE INDEX IF NOT EXISTS idx_files_user ON files(user_id);
 `);
+
+// Migration for pre-existing databases: upgrade files table to composite primary key (id, user_id)
+// so two users uploading the exact same file hash never overwrite each other's ownership.
+{
+    const fileCols = db.prepare("PRAGMA table_info(files)").all() as Array<{ name: string; pk: number }>;
+    const userIdCol = fileCols.find((col) => col.name === "user_id");
+    if (userIdCol && userIdCol.pk === 0) {
+        const migrateFiles = db.transaction(() => {
+            db.exec(`
+                CREATE TABLE files_v2 (
+                    id TEXT NOT NULL,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    size INTEGER NOT NULL,
+                    mime TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (id, user_id)
+                );
+                INSERT OR IGNORE INTO files_v2 (id, user_id, size, mime, path, created_at)
+                SELECT id, user_id, size, mime, path, created_at FROM files;
+                DROP TABLE files;
+                ALTER TABLE files_v2 RENAME TO files;
+                CREATE INDEX IF NOT EXISTS idx_files_user ON files(user_id);
+            `);
+        });
+        migrateFiles();
+    }
+}
 
 // Migration for pre-existing databases: add columns/tables created later than the initial schema.
 for (const sql of [

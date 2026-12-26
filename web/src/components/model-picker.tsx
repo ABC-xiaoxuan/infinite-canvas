@@ -102,16 +102,17 @@ function ModelLabel({ config, model }: { config: AiConfig; model: string }) {
 
 function ModelIcon({ model }: { model: string }) {
     const icon = resolveModelIcon(modelOptionName(model));
-    return icon ? <img src={icon} alt="" className="size-4 shrink-0 dark:invert" /> : <Cpu className="size-4 shrink-0 opacity-70" />;
+    if (!icon) return <Cpu className="size-4 shrink-0 opacity-70" />;
+    return <img src={icon.src} alt="" className={icon.monochrome ? "size-4 shrink-0 dark:invert" : "size-4 shrink-0"} />;
 }
 
-function resolveModelIcon(model: string) {
+function resolveModelIcon(model: string): { src: string; monochrome?: boolean } | null {
     const name = model.toLowerCase();
-    if (name.includes("claude") || name.includes("anthropic")) return "/icons/claude.svg";
-    if (name.includes("gemini") || name.includes("google")) return "/icons/gemini.svg";
-    if (name.includes("gpt") || name.includes("openai")) return "/icons/openai.svg";
-    if (name.includes("grok") || name.includes("grok")) return "/icons/grok.svg";
-    if (name.includes("deepseek") || name.includes("deepseek")) return "/icons/deepseek.svg";
-    if (name.includes("glm") || name.includes("glm")) return "/icons/glm.svg";
-    return "";
+    if (name.includes("claude") || name.includes("anthropic")) return { src: "/icons/claude.svg" };
+    if (name.includes("gemini") || name.includes("google")) return { src: "/icons/gemini.svg" };
+    if (name.includes("gpt") || name.includes("openai")) return { src: "/icons/openai.svg", monochrome: true };
+    if (name.includes("grok")) return { src: "/icons/grok.svg", monochrome: true };
+    if (name.includes("deepseek")) return { src: "/icons/deepseek.svg" };
+    if (name.includes("glm")) return { src: "/icons/glm.svg" };
+    return null;
 }

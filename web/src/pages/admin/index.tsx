@@ -98,7 +98,7 @@ function formatExpiryLabel(iso: string | null | undefined) {
 function formatAdminError(error: unknown): string {
     const raw = error instanceof Error ? error.message : "操作失败";
     if (raw === "last-admin") return "不能停用、降级或过期最后一位有效管理员";
-    if (raw === "admin-config-missing") return "当前管理员尚未保存模型与渠道配置，请先在右上角「配置」中保存一次";
+    if (raw === "admin-config-missing") return "尚未保存模型与渠道配置，请先在「管理后台 → 模型与渠道」中保存一次";
     if (raw === "username-taken") return "该用户名已存在";
     if (raw.startsWith("username-taken:")) return `以下用户名已被占用：${raw.slice("username-taken:".length)}`;
     if (raw.startsWith("invalid-username:")) return `以下用户名格式不合法（需 2~32 位字母/数字/下划线/中划线）：${raw.slice("invalid-username:".length)}`;

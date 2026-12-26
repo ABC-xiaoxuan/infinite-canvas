@@ -37,6 +37,7 @@ async function clearLocalAccountData() {
         useAssetStore.getState().resetLocalState(),
         localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_logs" }).clear().catch(() => undefined),
         localforage.createInstance({ name: "infinite-canvas", storeName: "video_generation_logs" }).clear().catch(() => undefined),
+        localforage.createInstance({ name: "infinite-canvas", storeName: "ecom_suite_workspace" }).clear().catch(() => undefined),
     ]);
 }
 

@@ -41,7 +41,7 @@ assetRoutes.delete("/:id", (c) => {
     db.prepare("UPDATE assets SET deleted_at = ? WHERE id = ? AND user_id = ?").run(new Date().toISOString(), id, user.id);
     if (row) {
         const fileIds = Object.values((JSON.parse(row.data).files as Record<string, string>) || {}) as string[];
-        for (const fileId of fileIds) deleteFileIfUnreferenced(fileId);
+        for (const fileId of fileIds) deleteFileIfUnreferenced(fileId, user.id);
     }
     return c.json({ ok: true, data: {} });
 });
@@ -59,7 +59,7 @@ assetRoutes.post("/files", async (c) => {
     const mime = c.req.header("content-type") || "application/octet-stream";
     db.prepare(
         `INSERT INTO files (id, user_id, size, mime, path, created_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id, mime = excluded.mime`,
+         ON CONFLICT(id, user_id) DO UPDATE SET size = excluded.size, mime = excluded.mime, path = excluded.path`,
     ).run(stored.id, user.id, stored.size, mime, stored.path, new Date().toISOString());
     return c.json({ ok: true, data: { fileId: stored.id, size: stored.size } }, 201);
 });

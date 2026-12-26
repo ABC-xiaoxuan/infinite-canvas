@@ -29,6 +29,7 @@ import {
     ChevronUp,
     Clock,
     Download,
+    FolderPlus,
     ImagePlus,
     Maximize2,
     PanelLeftClose,
@@ -76,7 +77,9 @@ import {
     useEffectiveConfig,
 } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { useAssetStore } from "@/stores/use-asset-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { uploadImage } from "@/services/image-storage";
 import { placeSingleShotOnCanvas, placeSuiteOnCanvas } from "@/pages/ecom/canvas-bridge";
 import { ShotEditModal } from "@/pages/ecom/components/shot-edit-modal";
 import { SuitePickerModal } from "@/pages/ecom/components/suite-picker-modal";
@@ -610,6 +613,34 @@ export default function EcomSuitePage() {
                 .then((items) => setHistoryItems(items))
                 .catch(() => {});
         }, 120);
+    };
+
+    const addAsset = useAssetStore((state) => state.addAsset);
+    const saveShotToAssets = async (shot: PlannedShot) => {
+        if (!shot.blob) return;
+        try {
+            const uploaded = await uploadImage(shot.blob);
+            addAsset({
+                kind: "image",
+                title: shot.displayName || `商品套图 #${shot.index + 1}`,
+                coverUrl: uploaded.url,
+                tags: ["商品套图", SHOT_ROLE_META[shot.shotRole]?.label || shot.shotRole],
+                source: "商品套图",
+                note: shot.headline || shot.prompt.slice(0, 120),
+                data: {
+                    dataUrl: uploaded.url,
+                    storageKey: uploaded.storageKey,
+                    width: uploaded.width,
+                    height: uploaded.height,
+                    bytes: uploaded.bytes,
+                    mimeType: uploaded.mimeType,
+                },
+                metadata: { source: "ecom", shotId: shot.id, prompt: shot.prompt },
+            });
+            message.success(`「${shot.displayName}」已收藏到我的资产`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "收藏到我的资产失败");
+        }
     };
 
     const regenerateOne = async (shot: PlannedShot) => {
@@ -1354,8 +1385,8 @@ export default function EcomSuitePage() {
                                 {/* 引导头 */}
                                 <div className="flex flex-col items-start gap-2">
                                     <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
-                                        <Wand2 className="size-3.5 text-primary" />
-                                        <span>EcomGen 商业套图工作流 · 深度打通无限画布</span>
+                                        <Wand2 className="size-3.5 text-foreground" />
+                                        <span>全品类商业套图工作台 · 支持一键送入无限画布精修</span>
                                     </div>
                                     <h2 className="text-xl font-semibold tracking-tight">上传商品实拍图，一键生成高转化主图与详情图组</h2>
                                     <p className="text-sm leading-relaxed text-muted-foreground">
@@ -1915,6 +1946,15 @@ export default function EcomSuitePage() {
                                                                         icon={<RefreshCw className="size-3.5" />}
                                                                         disabled={busy || Boolean(retouchingShots[shot.id])}
                                                                         onClick={() => void regenerateOne(shot)}
+                                                                    />
+                                                                </Tooltip>
+                                                                <Tooltip title="收藏到我的资产">
+                                                                    <Button
+                                                                        size="small"
+                                                                        type="text"
+                                                                        icon={<FolderPlus className="size-3.5" />}
+                                                                        disabled={shot.status !== "success" || !shot.blob || Boolean(retouchingShots[shot.id])}
+                                                                        onClick={() => void saveShotToAssets(shot)}
                                                                     />
                                                                 </Tooltip>
                                                                 <Tooltip title="下载此张">

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { App, Alert, Button, Empty, Image, Input, InputNumber, Modal, Progress, Select, Space, Table, Tag, Tooltip } from "antd";
-import { CheckCircle2, Copy, Download, FileText, FolderOpen, ImagePlus, Layers, LayoutGrid, PanelLeftClose, PanelLeftOpen, Play, RefreshCw, Save, Square, Trash2, Upload, X } from "lucide-react";
+import { CheckCircle2, Copy, Download, FileText, FolderOpen, FolderPlus, ImagePlus, Layers, LayoutGrid, PanelLeftClose, PanelLeftOpen, Play, RefreshCw, Save, Square, Trash2, Upload, X } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { createZip } from "@/lib/zip";
@@ -11,6 +11,8 @@ import type { BatchPreset } from "@/lib/batch/presets";
 import { useAllBatchPresets, useBatchPresetStore } from "@/stores/use-batch-preset-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useAssetStore } from "@/stores/use-asset-store";
+import { uploadImage } from "@/services/image-storage";
 import { planVariants, rebuildMapping, runVariant, sortInputs, toInputAsset, WARNING_TEXT, type DimensionValues, type InputAsset, type JobContext, type OutputVariant } from "@/pages/batch/batch-job";
 import { buildCanvasNodes } from "@/pages/batch/canvas-output";
 import { PresetParamsEditor } from "@/pages/batch/components/preset-params-editor";
@@ -41,6 +43,33 @@ export default function BatchPage() {
     const projects = useCanvasStore((state) => state.projects);
     const createProject = useCanvasStore((state) => state.createProject);
     const updateProject = useCanvasStore((state) => state.updateProject);
+    const addAsset = useAssetStore((state) => state.addAsset);
+
+    const saveVariantToAssets = async (variant: OutputVariant) => {
+        if (!variant.blob) return;
+        try {
+            const uploaded = await uploadImage(variant.blob);
+            addAsset({
+                kind: "image",
+                title: variant.fileName.replace(/\.[^.]+$/, "") || "批量成品",
+                coverUrl: uploaded.url,
+                tags: ["多图批量"],
+                source: "多图到多图",
+                data: {
+                    dataUrl: uploaded.url,
+                    storageKey: uploaded.storageKey,
+                    width: uploaded.width,
+                    height: uploaded.height,
+                    bytes: uploaded.bytes,
+                    mimeType: uploaded.mimeType,
+                },
+                metadata: { source: "batch", variantId: variant.id },
+            });
+            message.success(`「${variant.fileName}」已收藏到我的资产`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "收藏到我的资产失败");
+        }
+    };
 
     const [presetId, setPresetId] = useState(presets[0].id);
     const [preset, setPreset] = useState<BatchPreset>(() => structuredClone(presets[0]));
@@ -579,7 +608,7 @@ export default function BatchPage() {
                                         </div>
                                         <div className={`grid gap-3 ${sidebarOpen ? "sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" : "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"}`}>
                                             {group.map((variant) => (
-                                                <VariantCard key={variant.id} variant={variant} busy={busy} onRetry={() => void retry(variant)} onDownload={() => downloadOne(variant)} />
+                                                <VariantCard key={variant.id} variant={variant} busy={busy} onRetry={() => void retry(variant)} onSaveAsset={() => void saveVariantToAssets(variant)} onDownload={() => downloadOne(variant)} />
                                             ))}
                                         </div>
                                     </div>
@@ -612,7 +641,7 @@ function FilePreview({ file }: { file: File }) {
     return url ? <img src={url} alt={file.name} className="size-full object-contain" /> : null;
 }
 
-function VariantCard({ variant, busy, onRetry, onDownload }: { variant: OutputVariant; busy: boolean; onRetry: () => void; onDownload: () => void }) {
+function VariantCard({ variant, busy, onRetry, onSaveAsset, onDownload }: { variant: OutputVariant; busy: boolean; onRetry: () => void; onSaveAsset: () => void; onDownload: () => void }) {
     return (
         <div className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-2xs">
             <div className="flex aspect-square items-center justify-center bg-black/[0.03] dark:bg-white/[0.04]">
@@ -634,6 +663,9 @@ function VariantCard({ variant, busy, onRetry, onDownload }: { variant: OutputVa
                     </Tag>
                 ))}
                 <div className="flex justify-end gap-1">
+                    <Tooltip title="收藏到我的资产">
+                        <Button size="small" type="text" icon={<FolderPlus className="size-3.5" />} disabled={variant.status !== "success" || !variant.blob} onClick={onSaveAsset} />
+                    </Tooltip>
                     <Tooltip title="单张重新生成">
                         <Button size="small" type="text" icon={<RefreshCw className="size-3.5" />} disabled={busy || variant.status === "running"} onClick={onRetry} />
                     </Tooltip>
