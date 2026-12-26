@@ -18,13 +18,13 @@ import { useUserStore } from "@/stores/use-user-store";
 
 const PRIMARY_NAV_SLUGS: NavigationToolSlug[] = ["canvas", "ecom", "batch", "image", "video"];
 const LIBRARY_NAV_SLUGS: NavigationToolSlug[] = ["prompts", "assets"];
-const SIDEBAR_EXPANDED_KEY = "infinite-canvas:sidebar_expanded";
+const SIDEBAR_STATE_KEY = "infinite-canvas:sidebar_state_v2";
 
 function readInitialExpanded(): boolean {
     try {
-        return window.localStorage.getItem(SIDEBAR_EXPANDED_KEY) === "1";
+        return window.localStorage.getItem(SIDEBAR_STATE_KEY) !== "collapsed";
     } catch {
-        return false;
+        return true;
     }
 }
 
@@ -48,7 +48,7 @@ export function AppTopNav() {
         setExpanded((prev) => {
             const next = !prev;
             try {
-                window.localStorage.setItem(SIDEBAR_EXPANDED_KEY, next ? "1" : "0");
+                window.localStorage.setItem(SIDEBAR_STATE_KEY, next ? "expanded" : "collapsed");
             } catch {
                 // Ignore storage errors.
             }
@@ -88,8 +88,8 @@ export function AppTopNav() {
         expanded ? (
             <>{node}</>
         ) : (
-            <Tooltip title={title} placement="right" mouseEnterDelay={0.15}>
-                {node}
+            <Tooltip title={title} placement="right" mouseEnterDelay={0.05}>
+                <span className="inline-flex">{node}</span>
             </Tooltip>
         );
 
@@ -127,7 +127,7 @@ export function AppTopNav() {
                                     {expanded ? <span className="truncate text-sm font-semibold tracking-tight">{t("meta.title")}</span> : null}
                                 </Link>
 
-                                <Tooltip title={expanded ? "收起侧边栏" : "展开侧边栏"} placement="right" mouseEnterDelay={0.15}>
+                                <Tooltip title={expanded ? "收起侧边栏" : "展开侧边栏"} placement="right" mouseEnterDelay={0.05}>
                                     <button
                                         type="button"
                                         onClick={toggleExpanded}
@@ -236,8 +236,8 @@ export function AppTopNav() {
                                 </div>
                             ) : (
                                 <>
-                                    <Tooltip title={t(theme === "dark" ? "topNav.lightTheme" : "topNav.darkTheme")} placement="right" mouseEnterDelay={0.15}>
-                                        <span>
+                                    <Tooltip title={t(theme === "dark" ? "topNav.lightTheme" : "topNav.darkTheme")} placement="right" mouseEnterDelay={0.05}>
+                                        <span className="inline-flex">
                                             <AnimatedThemeToggler
                                                 theme={theme}
                                                 onThemeChange={setTheme}
@@ -246,7 +246,7 @@ export function AppTopNav() {
                                             />
                                         </span>
                                     </Tooltip>
-                                    <Tooltip title={languageLabel} placement="right" mouseEnterDelay={0.15}>
+                                    <Tooltip title={languageLabel} placement="right" mouseEnterDelay={0.05}>
                                         <button
                                             type="button"
                                             className={`${utilBtnClass} text-[11px] font-semibold tracking-tight`}
@@ -256,12 +256,28 @@ export function AppTopNav() {
                                             {locale === "zh-CN" ? "中" : "EN"}
                                         </button>
                                     </Tooltip>
-                                    <VersionReleaseModal className="mb-1 cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground" />
+                                    <Tooltip title={t("version.viewUpdates")} placement="right" mouseEnterDelay={0.05}>
+                                        <span className="inline-flex">
+                                            <VersionReleaseModal className="mb-1 cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground" />
+                                        </span>
+                                    </Tooltip>
                                 </>
                             )}
 
                             <div className={expanded ? "mt-1 w-full" : "mt-0.5"}>
-                                <AuthActionButton variant={expanded ? "rail-expanded" : "rail"} />
+                                {expanded ? (
+                                    <AuthActionButton variant="rail-expanded" />
+                                ) : (
+                                    <Tooltip
+                                        title={user ? `${user.username}（${user.role === "admin" ? t("auth.roleAdmin") : t("auth.roleUser")}）` : t("auth.loginAction")}
+                                        placement="right"
+                                        mouseEnterDelay={0.05}
+                                    >
+                                        <span className="inline-flex">
+                                            <AuthActionButton variant="rail" />
+                                        </span>
+                                    </Tooltip>
+                                )}
                             </div>
                         </div>
                     </aside>
