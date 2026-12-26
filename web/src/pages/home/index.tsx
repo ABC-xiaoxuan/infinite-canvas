@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { loadHistorySnapshots, type EcomHistoryItem } from "@/pages/ecom/storage";
 import { formatRelativeTime } from "@/pages/ecom/utils";
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
+import { listEcomSuites, type SuiteIndexItem } from "@/services/api/ecom";
 import { ensureImagePreview, getImagePreviewRevision, previewUrlFor, subscribeImagePreviews, uploadImage } from "@/services/image-storage";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useConfigStore } from "@/stores/use-config-store";
@@ -147,12 +148,28 @@ export default function IndexPage() {
 
     const [ecomHistory, setEcomHistory] = useState<EcomHistoryItem[]>([]);
     const [ecomCovers, setEcomCovers] = useState<Record<string, string>>({});
+    const [featuredSuites, setFeaturedSuites] = useState<SuiteIndexItem[]>([]);
+    const [suitesTotal, setSuitesTotal] = useState<number>(1173);
 
     useEffect(() => {
         void fetchPrompts({ pageSize: 24 })
             .then((data) => setPromptShowcase(data.items))
             .catch((error) => message.error(error instanceof Error ? error.message : i18n.t("home.promptError")));
     }, [message]);
+
+    useEffect(() => {
+        let cancelled = false;
+        void listEcomSuites({ sort: "featured", limit: 4 })
+            .then((res) => {
+                if (cancelled) return;
+                setFeaturedSuites(res.items);
+                if (res.total > 0) setSuitesTotal(res.total);
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -470,11 +487,11 @@ export default function IndexPage() {
                         </button>
                         <button
                             type="button"
-                            onClick={() => navigate("/ecom")}
+                            onClick={() => navigate("/suites")}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/60 px-3 py-1 transition hover:border-foreground/30 hover:text-foreground"
                         >
                             <ShoppingBag className="size-3" />
-                            <span>1,173 套电商套图库</span>
+                            <span>{suitesTotal.toLocaleString()} 套电商套图广场</span>
                         </button>
                     </div>
                 </section>
@@ -539,6 +556,79 @@ export default function IndexPage() {
                                     </div>
                                 </button>
                             ))}
+                        </div>
+                    </section>
+                ) : null}
+
+                {/* 热门电商套图精选（直达 1,173 套库） */}
+                {featuredSuites.length > 0 ? (
+                    <section className="space-y-4">
+                        <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                                <h2 className="text-[15px] font-semibold tracking-tight text-foreground">电商套图与模板广场</h2>
+                                <span className="rounded-full border border-border bg-secondary/70 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                    {suitesTotal.toLocaleString()} 套全品类分镜
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => navigate("/suites")}
+                                className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground transition hover:text-foreground"
+                            >
+                                <span>逛全部套图与模板</span>
+                                <ArrowRight className="size-3.5" />
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                            {featuredSuites.map((suite) => {
+                                const palette =
+                                    suite.palette && suite.palette.length > 0
+                                        ? suite.palette
+                                        : [
+                                              { name: "纯白", hex: "#F5F5F7" },
+                                              { name: "浅灰", hex: "#E5E5EA" },
+                                              { name: "暖灰", hex: "#D1D1D6" },
+                                              { name: "炭黑", hex: "#2C2C2E" },
+                                          ];
+                                return (
+                                    <button
+                                        key={suite.id}
+                                        type="button"
+                                        onClick={() => navigate(`/suites?suite=${encodeURIComponent(suite.id)}`)}
+                                        className="apple-card group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card text-left hover:border-foreground/25"
+                                    >
+                                        <div className="relative h-20 w-full overflow-hidden border-b border-border/70">
+                                            <div className="flex size-full">
+                                                {palette.map((color, idx) => (
+                                                    <div
+                                                        key={`${suite.id}-c-${idx}`}
+                                                        className="h-full flex-1"
+                                                        style={{ backgroundColor: color.hex }}
+                                                    />
+                                                ))}
+                                            </div>
+                                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/25" />
+                                            <span className="absolute left-2.5 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
+                                                {suite.l1} · {suite.l2}
+                                            </span>
+                                            <span className="absolute right-2.5 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
+                                                {suite.shotCount} 镜
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-1 flex-col gap-1.5 px-3.5 py-3">
+                                            <div className="truncate text-sm font-medium text-foreground">{suite.name}</div>
+                                            <div className="line-clamp-2 text-[11px] leading-4 text-muted-foreground">
+                                                {suite.description || `${suite.l1} / ${suite.leaf} 商业套图分镜`}
+                                            </div>
+                                            <div className="mt-auto flex items-center justify-between pt-1.5 text-[11px] font-medium text-foreground/80">
+                                                <span>查看分镜与一键套用</span>
+                                                <ArrowUpRight className="size-3.5 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                                            </div>
+                                        </div>
+                                    </button>
+                                );
+                            })}
                         </div>
                     </section>
                 ) : null}

@@ -323,6 +323,7 @@ export default {
         image: "Image Studio",
         video: "Video Studio",
         batch: "Batch Images",
+        suites: "Suite Plaza",
         ecom: "Product Suite",
         prompts: "Prompt Library",
         assets: "My Assets",

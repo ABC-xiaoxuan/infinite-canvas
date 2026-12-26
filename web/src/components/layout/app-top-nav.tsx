@@ -16,7 +16,7 @@ import { useConfigStore } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 
-const PRIMARY_NAV_SLUGS: NavigationToolSlug[] = ["canvas", "ecom", "batch", "image", "video"];
+const PRIMARY_NAV_SLUGS: NavigationToolSlug[] = ["canvas", "suites", "ecom", "batch", "image", "video"];
 const LIBRARY_NAV_SLUGS: NavigationToolSlug[] = ["prompts", "assets"];
 const SIDEBAR_STATE_KEY = "infinite-canvas:sidebar_state_v2";
 

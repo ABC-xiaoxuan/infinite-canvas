@@ -9,6 +9,7 @@ import HomePage from "@/pages/home";
 const ImagePage = lazy(() => import("@/pages/image"));
 const VideoPage = lazy(() => import("@/pages/video"));
 const BatchPage = lazy(() => import("@/pages/batch"));
+const SuitesPlazaPage = lazy(() => import("@/pages/suites"));
 const EcomSuitePage = lazy(() => import("@/pages/ecom"));
 const AssetsPage = lazy(() => import("@/pages/assets"));
 const PromptsPage = lazy(() => import("@/pages/prompts"));
@@ -46,6 +47,7 @@ export const router = createBrowserRouter([
             { path: "/image", element: withSuspense(<ImagePage />) },
             { path: "/video", element: withSuspense(<VideoPage />) },
             { path: "/batch", element: withSuspense(<BatchPage />) },
+            { path: "/suites", element: withSuspense(<SuitesPlazaPage />) },
             { path: "/ecom", element: withSuspense(<EcomSuitePage />) },
             { path: "/assets", element: withSuspense(<AssetsPage />) },
             { path: "/prompts", element: withSuspense(<PromptsPage />) },

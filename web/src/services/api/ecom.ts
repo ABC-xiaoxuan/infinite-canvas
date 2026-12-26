@@ -1,6 +1,17 @@
 import { serverFetch } from "@/services/api/server-client";
 import type { ShotRole } from "@/lib/ecom/catalog";
 
+export type SuitePaletteColor = {
+    name: string;
+    hex: string;
+};
+
+export type SuiteShotPreview = {
+    displayName: string;
+    shotRole: ShotRole;
+    aspectRatio?: string;
+};
+
 export type SuiteIndexItem = {
     id: string;
     name: string;
@@ -9,6 +20,11 @@ export type SuiteIndexItem = {
     leaf: string;
     description: string;
     shotCount: number;
+    palette?: SuitePaletteColor[];
+    styleDirection?: string;
+    tone?: "warm" | "cool" | "neutral";
+    shotPreview?: SuiteShotPreview[];
+    keywords?: string[];
 };
 
 export type SuiteCategoryNode = {
@@ -38,16 +54,27 @@ export type SuiteDetail = {
     id: string;
     name: string;
     description?: string;
-    category: { l1: string; l2: string; leaf: string };
-    styleLock?: { direction?: string; lockText?: string; palette?: Array<{ name: string; hex: string }> };
+    category: { l1: string; l2: string; leaf: string; leafKeywords?: string[] };
+    styleLock?: {
+        direction?: string;
+        lockText?: string;
+        temperature?: string;
+        backgroundSystem?: string;
+        lightingSystem?: string;
+        typographySystem?: string;
+        palette?: SuitePaletteColor[];
+    };
     shots: SuiteShotDefinition[];
 };
 
-export async function listEcomSuites(params: { q?: string; l1?: string; l2?: string; limit?: number; offset?: number } = {}) {
+export async function listEcomSuites(
+    params: { q?: string; l1?: string; l2?: string; sort?: "default" | "shots_desc" | "shots_asc" | "featured"; limit?: number; offset?: number } = {},
+) {
     const query = new URLSearchParams();
     if (params.q) query.set("q", params.q);
     if (params.l1) query.set("l1", params.l1);
     if (params.l2) query.set("l2", params.l2);
+    if (params.sort && params.sort !== "default") query.set("sort", params.sort);
     if (params.limit) query.set("limit", String(params.limit));
     if (params.offset) query.set("offset", String(params.offset));
     const suffix = query.toString() ? `?${query.toString()}` : "";

@@ -274,7 +274,14 @@ export default function EcomSuitePage() {
                     applyWorkspaceState(draft.state);
                     setDraftSavedAt(draft.updatedAt);
                 }
-                const prefill = location.state as { prefillRequirement?: string; prefillSize?: string; prefillFiles?: File[] } | null;
+                const prefill = location.state as {
+                    prefillRequirement?: string;
+                    prefillSize?: string;
+                    prefillFiles?: File[];
+                    prefillSuite?: SuiteDetail;
+                    prefillSuiteShotIds?: string[];
+                    prefillTemplateIds?: string[];
+                } | null;
                 if (prefill?.prefillRequirement) {
                     setRequirement(prefill.prefillRequirement);
                     setStage("input");
@@ -285,6 +292,28 @@ export default function EcomSuitePage() {
                 if (prefill?.prefillFiles?.length) {
                     addFiles(prefill.prefillFiles, "product");
                     setStage("input");
+                }
+                if (prefill?.prefillSuite) {
+                    const shotIds =
+                        prefill.prefillSuiteShotIds && prefill.prefillSuiteShotIds.length > 0
+                            ? prefill.prefillSuiteShotIds
+                            : prefill.prefillSuite.shots.map((shot) => shot.shotId);
+                    setPlanMode("suite");
+                    setSelectedSuite(prefill.prefillSuite);
+                    setSelectedSuiteShotIds(shotIds);
+                    setStage("input");
+                    setSidebarOpen(true);
+                    message.success(`已套用「${prefill.prefillSuite.name}」（${shotIds.length} 镜），上传商品图即可开始出图`);
+                } else if (prefill?.prefillTemplateIds?.length) {
+                    const picked = prefill.prefillTemplateIds.slice(0, 12);
+                    setPlanMode("templates");
+                    setSelectedTemplateIds(picked);
+                    setStage("input");
+                    setSidebarOpen(true);
+                    message.success(`已带入 ${picked.length} 个商业模板，上传商品图即可开始出图`);
+                }
+                if (prefill) {
+                    navigate(location.pathname, { replace: true, state: null });
                 }
                 setHistoryItems(history);
                 hydratedRef.current = true;
@@ -979,19 +1008,30 @@ export default function EcomSuitePage() {
                                                     <div className="text-[11px] text-muted-foreground">
                                                         {selectedSuite.category.l1} / {selectedSuite.category.l2}
                                                     </div>
-                                                    <Button
-                                                        size="small"
-                                                        icon={<BookOpen className="size-3.5" />}
-                                                        disabled={busy}
-                                                        onClick={() => setSuiteModalOpen(true)}
-                                                    >
-                                                        更换套图或调整分镜
-                                                    </Button>
+                                                    <div className="flex gap-1.5">
+                                                        <Button
+                                                            size="small"
+                                                            className="flex-1"
+                                                            icon={<BookOpen className="size-3.5" />}
+                                                            disabled={busy}
+                                                            onClick={() => setSuiteModalOpen(true)}
+                                                        >
+                                                            更换或调分镜
+                                                        </Button>
+                                                        <Button size="small" disabled={busy} onClick={() => navigate("/suites")}>
+                                                            逛套图广场
+                                                        </Button>
+                                                    </div>
                                                 </div>
                                             ) : (
-                                                <Button block size="small" icon={<BookOpen className="size-3.5" />} disabled={busy} onClick={() => setSuiteModalOpen(true)}>
-                                                    浏览 1,173 套内置电商套图
-                                                </Button>
+                                                <div className="flex flex-col gap-1.5">
+                                                    <Button block size="small" icon={<BookOpen className="size-3.5" />} disabled={busy} onClick={() => setSuiteModalOpen(true)}>
+                                                        弹窗快选 1,173 套库
+                                                    </Button>
+                                                    <Button block size="small" type="dashed" disabled={busy} onClick={() => navigate("/suites")}>
+                                                        前往套图与模板广场挑选
+                                                    </Button>
+                                                </div>
                                             )}
                                         </div>
                                     ) : null}
