@@ -325,6 +325,7 @@ export default {
         batch: "Batch Images",
         suites: "Suite Plaza",
         ecom: "Product Suite",
+        wedding: "AI Wedding",
         prompts: "Prompt Library",
         assets: "My Assets",
         config: "Settings",

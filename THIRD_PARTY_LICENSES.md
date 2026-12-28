@@ -71,3 +71,39 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## 3. ai-wedding-photo-skill (Adapted AI Wedding Photo Styles, Shot Direction & Previews)
+
+- **Repository**: https://github.com/wenyachen/ai-wedding-photo-skill
+- **License**: MIT License
+- **Copyright**: Copyright (c) 2026 wenyachen (ai-wedding-photo-skill contributors)
+- **Scope**:
+  - `web/src/lib/wedding/styles.ts` (9 curated wedding photo styles, palettes, and directing shot recipes)
+  - `web/src/lib/wedding/planner.ts` (identity preservation rules, diversity quotas, and multi-platform prompt adapters)
+  - `web/public/wedding-previews/*.jpg` (compressed web previews derived from `ai-wedding-photo/assets/style-previews/`)
+
+```text
+MIT License
+
+Copyright (c) 2026
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

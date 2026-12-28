@@ -61,6 +61,7 @@ const HISTORY_SOURCE_OPTIONS: Array<{ value: HistorySource | "all"; label: strin
     { value: "all", label: "全部来源" },
     { value: "image", label: "生图工作台" },
     { value: "ecom", label: "商品套图" },
+    { value: "wedding", label: "AI 婚纱照" },
     { value: "canvas", label: "无限画布" },
     { value: "video", label: "视频创作台" },
 ];
@@ -69,6 +70,7 @@ const SOURCE_LABELS: Record<HistorySource, string> = {
     image: "生图台",
     video: "视频台",
     ecom: "商品套图",
+    wedding: "AI 婚纱照",
     canvas: "无限画布",
 };
 

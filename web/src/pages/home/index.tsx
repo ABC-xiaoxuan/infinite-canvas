@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
-import { ArrowRight, ArrowUpRight, Clock, ImagePlus, Layers, Maximize2, Plus, ShoppingBag, Sparkles, Upload, Video, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Clock, Heart, ImagePlus, Layers, Maximize2, Plus, ShoppingBag, Sparkles, Upload, Video, X } from "lucide-react";
 import { App, Image, Select } from "antd";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -492,6 +492,14 @@ export default function IndexPage() {
                         >
                             <ShoppingBag className="size-3" />
                             <span>{suitesTotal.toLocaleString()} 套电商套图广场</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate("/wedding")}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-card/60 px-3 py-1 transition hover:border-foreground/30 hover:text-foreground"
+                        >
+                            <Heart className="size-3" />
+                            <span>AI 婚纱照 · 9 大风格</span>
                         </button>
                     </div>
                 </section>

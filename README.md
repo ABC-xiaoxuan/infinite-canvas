@@ -25,6 +25,7 @@
 | **无限画布** | `/canvas` | 多画布项目封面管理、节点拖拽缩放、连线引用、打组、小地图、撤销重做、插件扩展与 ZIP 导入导出 |
 | **套图广场** | `/suites` | 1,173 套全品类电商分镜库（24 大行业、二级细分、真实配色色卡、收藏夹、完整分镜抽屉）与 25 种商业单图模板多选组合，一键带入商品套图台或送入无限画布 |
 | **商品套图** | `/ecom` | 5 步电商套图流水线（上传 → 分析 → 确认规划 → 并发生成 → 完成），含 25 模板、6 大平台规则与 1,173 套内置套图库 |
+| **AI 婚纱照** | `/wedding` | 基于 `ai-wedding-photo-skill` 的 9 大精选婚纱风格样片、双人/单人/宠物参考照保真、防重复导演分镜策划、先试拍 1 张再整套生成、多平台提示词适配与一键进画布精修 |
 | **多图到多图** | `/batch` | 快捷词批量处理（淘宝 SKU 图、尺寸标注、多场景图），支持先预览前两张再确认批量，结果成组放回画布 |
 | **生图工作台** | `/image` | 文生图、多参考图编辑、历史生成日志与自定义脚本调用 |
 | **视频创作台** | `/video` | 首尾帧 / 全能参考视频生成、任务轮询与历史记录 |
@@ -121,5 +122,6 @@ docker compose up -d
 衷心感谢以下开源项目为本项目提供的底层架构与领域知识基础：
 - **[basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)**（MIT License）—— 本仓库的上游原型项目，提供了无限画布、节点编排、插件系统与多模态创作基础框架。
 - **[linbei0/EcomGen](https://github.com/linbei0/EcomGen)**（MIT License）—— 为 `/ecom` 商品套图工作台提供了电商模板清单、平台规范、分镜策划契约及 1,173 套内置套图数据源。
+- **[wenyachen/ai-wedding-photo-skill](https://github.com/wenyachen/ai-wedding-photo-skill)**（MIT License）—— 为 `/wedding` AI 婚纱照工作台提供了 9 套精选婚纱风格体系、实拍风格样片、导演级防重复分镜规范与多平台提示词适配规则。
 
 完整的原始版权声明与许可条款请查阅 [LICENSE](LICENSE) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

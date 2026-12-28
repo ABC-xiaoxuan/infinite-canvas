@@ -38,6 +38,7 @@ async function clearLocalAccountData() {
         localforage.createInstance({ name: "infinite-canvas", storeName: "image_generation_logs" }).clear().catch(() => undefined),
         localforage.createInstance({ name: "infinite-canvas", storeName: "video_generation_logs" }).clear().catch(() => undefined),
         localforage.createInstance({ name: "infinite-canvas", storeName: "ecom_suite_workspace" }).clear().catch(() => undefined),
+        localforage.createInstance({ name: "infinite-canvas", storeName: "wedding_studio_workspace" }).clear().catch(() => undefined),
     ]);
 }
 

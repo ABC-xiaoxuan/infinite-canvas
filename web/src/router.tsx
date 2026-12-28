@@ -12,6 +12,7 @@ const VideoPage = lazy(() => import("@/pages/video"));
 const BatchPage = lazy(() => import("@/pages/batch"));
 const SuitesPlazaPage = lazy(() => import("@/pages/suites"));
 const EcomSuitePage = lazy(() => import("@/pages/ecom"));
+const WeddingStudioPage = lazy(() => import("@/pages/wedding"));
 const AssetsPage = lazy(() => import("@/pages/assets"));
 const PromptsPage = lazy(() => import("@/pages/prompts"));
 const CanvasPage = lazy(() => import("@/pages/canvas"));
@@ -55,6 +56,7 @@ export const router = createBrowserRouter([
             { path: "/batch", element: withSuspense(<BatchPage />), errorElement: <RouteErrorFallback compact /> },
             { path: "/suites", element: withSuspense(<SuitesPlazaPage />), errorElement: <RouteErrorFallback compact /> },
             { path: "/ecom", element: withSuspense(<EcomSuitePage />), errorElement: <RouteErrorFallback compact /> },
+            { path: "/wedding", element: withSuspense(<WeddingStudioPage />), errorElement: <RouteErrorFallback compact /> },
             { path: "/assets", element: withSuspense(<AssetsPage />), errorElement: <RouteErrorFallback compact /> },
             { path: "/prompts", element: withSuspense(<PromptsPage />), errorElement: <RouteErrorFallback compact /> },
             { path: "/canvas", element: withSuspense(<CanvasPage />), errorElement: <RouteErrorFallback compact /> },

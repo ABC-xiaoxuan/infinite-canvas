@@ -1,13 +1,14 @@
 import localforage from "localforage";
 
 import { loadHistorySnapshots } from "@/pages/ecom/storage";
+import { loadWeddingHistory } from "@/pages/wedding/storage";
 import { ensureImagePreview, getImageBlob, previewUrlFor, resolveImageUrl } from "@/services/image-storage";
 import { getMediaBlob, resolveMediaUrl } from "@/services/file-storage";
 import { fetchServerLogs } from "@/services/server-sync";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { CanvasNodeType } from "@/types/canvas";
 
-export type HistorySource = "image" | "video" | "ecom" | "canvas";
+export type HistorySource = "image" | "video" | "ecom" | "wedding" | "canvas";
 
 export type UnifiedHistoryItem = {
     id: string;
@@ -89,10 +90,11 @@ export async function loadUnifiedHistory(params: {
     const revokeUrls: string[] = [];
 
     // 1. 若已登录，先拉取云端生图/视频日志并与本地合并去重
-    const [localImgLogs, localVidLogs, ecomHistory, serverImgLogs, serverVidLogs] = await Promise.all([
+    const [localImgLogs, localVidLogs, ecomHistory, weddingHistory, serverImgLogs, serverVidLogs] = await Promise.all([
         readLocalLogs<RawImageLog>(imageLogStore),
         readLocalLogs<RawVideoLog>(videoLogStore),
         loadHistorySnapshots().catch(() => []),
+        loadWeddingHistory().catch(() => []),
         params.signedIn ? fetchServerLogs("image").catch(() => []) : Promise.resolve([]),
         params.signedIn ? fetchServerLogs("video").catch(() => []) : Promise.resolve([]),
     ]);
@@ -193,6 +195,32 @@ export async function loadUnifiedHistory(params: {
                 blob: shot.blob,
                 objectUrl,
                 metaTag: shot.size || undefined,
+            });
+        }
+    }
+
+    // 3.5 AI 婚纱照历史（IndexedDB 本地任务中的成功成片）
+    for (const task of weddingHistory) {
+        const frames = Array.isArray(task.payload?.frames) ? task.payload.frames : [];
+        for (let idx = 0; idx < frames.length; idx += 1) {
+            const frame = frames[idx];
+            if (frame.status !== "success" || !frame.blob) continue;
+            const objectUrl = URL.createObjectURL(frame.blob);
+            revokeUrls.push(objectUrl);
+            items.push({
+                id: `wedding-${task.id}-${frame.id || idx}`,
+                source: "wedding",
+                kind: "image",
+                title: `${task.title || "AI 婚纱照"} · ${frame.storyBeat}`,
+                prompt: frame.prompt || "",
+                createdAt: (task.updatedAt || Date.now()) - idx,
+                width: frame.width,
+                height: frame.height,
+                bytes: frame.blob.size,
+                mimeType: frame.blob.type || "image/png",
+                blob: frame.blob,
+                objectUrl,
+                metaTag: frame.shotSizeLabel || frame.size || undefined,
             });
         }
     }

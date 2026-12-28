@@ -1,4 +1,4 @@
-import { FileText, ImagePlus, Images, Layers, LayoutGrid, Maximize2, Settings2, ShoppingBag, Video } from "lucide-react";
+import { FileText, Heart, ImagePlus, Images, Layers, LayoutGrid, Maximize2, Settings2, ShoppingBag, Video } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -24,6 +24,10 @@ export const navigationTools = [
     {
         slug: "ecom",
         icon: ShoppingBag,
+    },
+    {
+        slug: "wedding",
+        icon: Heart,
     },
     {
         slug: "prompts",

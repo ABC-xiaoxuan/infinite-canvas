@@ -325,6 +325,7 @@ export default {
         batch: "多图到多图",
         suites: "套图广场",
         ecom: "商品套图",
+        wedding: "AI 婚纱照",
         prompts: "提示词库",
         assets: "我的资产",
         config: "配置",
