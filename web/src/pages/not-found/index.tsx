@@ -16,7 +16,7 @@ export default function NotFound() {
                     <div className="mt-8 flex flex-wrap justify-center gap-3">
                         <Link
                             to="/"
-                            className="inline-flex h-10 items-center gap-2 rounded-full bg-foreground px-5 text-sm font-semibold !text-background transition hover:opacity-85"
+                            className="inline-flex h-10 items-center gap-2 rounded-full !bg-foreground px-5 text-sm font-semibold !text-background transition hover:opacity-85"
                         >
                             <Home className="size-4" />
                             {t("notFound.home")}

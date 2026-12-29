@@ -44,7 +44,7 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDraw
                         onClick={onClose}
                         className={cn(
                             "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition",
-                            isHome ? "bg-foreground font-semibold !text-background" : "!text-muted-foreground hover:bg-accent hover:!text-foreground",
+                            isHome ? "!bg-foreground font-semibold !text-background" : "!text-muted-foreground hover:!bg-accent hover:!text-foreground",
                         )}
                     >
                         <Home className="size-4" />
@@ -61,7 +61,7 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDraw
                                 onClick={onClose}
                                 className={cn(
                                     "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition",
-                                    active ? "bg-foreground font-semibold !text-background" : "!text-muted-foreground hover:bg-accent hover:!text-foreground",
+                                    active ? "!bg-foreground font-semibold !text-background" : "!text-muted-foreground hover:!bg-accent hover:!text-foreground",
                                 )}
                             >
                                 <Icon className="size-4" />
@@ -110,7 +110,7 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDraw
                                 onClick={onClose}
                                 className={cn(
                                     "mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition",
-                                    isAdminPage ? "bg-foreground font-semibold !text-background" : "!text-muted-foreground hover:bg-accent hover:!text-foreground",
+                                    isAdminPage ? "!bg-foreground font-semibold !text-background" : "!text-muted-foreground hover:!bg-accent hover:!text-foreground",
                                 )}
                             >
                                 <ShieldCheck className="size-4" />

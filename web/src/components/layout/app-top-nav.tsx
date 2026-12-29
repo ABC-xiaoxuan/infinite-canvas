@@ -75,8 +75,8 @@ export function AppTopNav() {
             "flex h-10 shrink-0 items-center rounded-xl transition-all duration-150",
             expanded ? "w-full gap-2.5 px-3 text-[13px] font-medium" : "size-10 justify-center",
             active
-                ? "bg-foreground !text-background shadow-xs"
-                : "!text-muted-foreground hover:bg-accent hover:!text-foreground",
+                ? "!bg-foreground !text-background shadow-xs"
+                : "!text-muted-foreground hover:!bg-accent hover:!text-foreground",
         );
 
     const utilBtnClass = cn(
