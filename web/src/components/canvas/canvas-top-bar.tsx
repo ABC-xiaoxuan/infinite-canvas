@@ -68,8 +68,24 @@ export function CanvasTopBar({
 
     return (
         <>
-            <div className="pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between pl-2 pr-4">
+            <div className="pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between pl-3 pr-4">
                 <div className="pointer-events-auto flex min-w-0 items-center gap-2">
+                    <Tooltip title={t("canvas.home")} placement="bottom">
+                        <button
+                            type="button"
+                            onClick={onHome}
+                            aria-label={t("canvas.home")}
+                            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-foreground text-background shadow-xs transition hover:opacity-85 active:scale-[0.96]"
+                        >
+                            <span
+                                className="size-4 bg-current"
+                                style={{
+                                    mask: "url(/logo.svg) center / contain no-repeat",
+                                    WebkitMask: "url(/logo.svg) center / contain no-repeat",
+                                }}
+                            />
+                        </button>
+                    </Tooltip>
                     <AuthActionButton variant="canvas" />
                     <Tooltip title={sidePanelOpen ? t("canvas.collapsePanel") : t("canvas.expandPanel")}>
                         <button
