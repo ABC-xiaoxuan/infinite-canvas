@@ -135,7 +135,20 @@ export default function BatchPage() {
     };
     useEffect(invalidate, [preset, template, sceneRefs, names, dimensionValues, dimensionOffsets, skuOverrides, inputs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    useEffect(() => () => inputs.forEach((input) => URL.revokeObjectURL(input.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
+    const inputsRef = useRef<InputAsset[]>(inputs);
+    const variantsRef = useRef<OutputVariant[]>(variants);
+    inputsRef.current = inputs;
+    variantsRef.current = variants;
+
+    useEffect(() => {
+        return () => {
+            controllerRef.current?.abort();
+            inputsRef.current.forEach((input) => URL.revokeObjectURL(input.url));
+            variantsRef.current.forEach((variant) => {
+                if (variant.url) URL.revokeObjectURL(variant.url);
+            });
+        };
+    }, []);
 
     const selectPreset = (id: string) => {
         const next = presets.find((item) => item.id === id);

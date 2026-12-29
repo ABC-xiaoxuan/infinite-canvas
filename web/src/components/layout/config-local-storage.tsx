@@ -13,6 +13,8 @@ const storeLabelKeys: Record<string, string> = {
     media_files: "media",
     image_generation_logs: "imageLogs",
     video_generation_logs: "videoLogs",
+    ecom_suite_workspace: "ecomWorkspace",
+    wedding_studio_workspace: "weddingWorkspace",
     prompt_cache: "promptCache",
 };
 
@@ -107,7 +109,7 @@ export function ConfigLocalStorage({ active }: { active: boolean }) {
 
 function StorageMetric({ icon, label, value, hint }: { icon: ReactNode; label: string; value: string; hint: string }) {
     return (
-        <div className="rounded-lg bg-secondary/70/70 p-3 /70">
+        <div className="rounded-lg bg-secondary/70 p-3">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">{icon}{label}</div>
             <div className="mt-2 text-xl font-semibold tabular-nums">{value}</div>
             <div className="mt-1 text-[11px] text-muted-foreground">{hint}</div>

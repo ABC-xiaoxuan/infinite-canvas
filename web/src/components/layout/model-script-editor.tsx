@@ -24,7 +24,7 @@ function StepHeading({ index, title }: { index: number; title: string }) {
 
 function StepBlock({ index, title, children }: { index: number; title: string; children: ReactNode }) {
     return (
-        <section className="border-b border-border/70 px-5 py-4 /70">
+        <section className="border-b border-border/70 px-5 py-4">
             <StepHeading index={index} title={title} />
             {children}
         </section>
@@ -68,8 +68,8 @@ export function ModelScriptEditor({ open, capability, modelName, value, onSave, 
                     <div className="mt-1 text-xs text-muted-foreground">{t("config.scriptEditor.description")}</div>
                 </header>
                 <div className="flex min-h-0 flex-1 overflow-hidden">
-                    <aside className="flex h-full w-[420px] shrink-0 flex-col border-r border-border bg-secondary/40/80 ">
-                        <div className="flex shrink-0 gap-2 border-b border-border/70 px-5 py-3 text-xs text-muted-foreground /70 dark:text-muted-foreground/80">
+                    <aside className="flex h-full w-[420px] shrink-0 flex-col border-r border-border bg-secondary/40">
+                        <div className="flex shrink-0 gap-2 border-b border-border/70 px-5 py-3 text-xs text-muted-foreground">
                             <span>1. {t("config.scriptEditor.stepRule")}</span>
                             <span>→</span>
                             <span>2. {t("config.scriptEditor.stepAi")}</span>

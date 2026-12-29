@@ -281,6 +281,14 @@ export default function AssetsPage() {
             navigate("/video", { state: { prefillPrompt: item.prompt || item.title } });
             return;
         }
+        if (item.source === "ecom") {
+            navigate("/ecom", { state: { prefillRequirement: item.prompt || item.title } });
+            return;
+        }
+        if (item.source === "wedding") {
+            navigate("/wedding", { state: { prefillNotes: item.prompt || item.title } });
+            return;
+        }
         navigate("/image", { state: { prefillPrompt: item.prompt || item.title } });
     };
 

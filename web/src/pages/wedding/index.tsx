@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
     App,
     Button,
@@ -105,6 +105,7 @@ const PROMPT_PLATFORMS: Array<{ value: WeddingPromptPlatform; label: string }> =
 
 export default function WeddingStudioPage() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { message } = App.useApp();
     const copyText = useCopyText();
 
@@ -220,7 +221,48 @@ export default function WeddingStudioPage() {
                     if (draft) revokeUrls(draft.state);
                     return;
                 }
-                if (draft) applyWorkspace(draft.state);
+                const prefill = location.state as {
+                    openHistoryId?: string;
+                    prefillNotes?: string;
+                    prefillSize?: string;
+                    prefillFiles?: File[];
+                } | null;
+
+                let restoredFromHistory = false;
+                if (prefill?.openHistoryId) {
+                    const target = history.find((item) => item.id === prefill.openHistoryId);
+                    if (target) {
+                        if (draft) revokeUrls(draft.state);
+                        applyWorkspace(hydrateWeddingPayload(target.payload));
+                        restoredFromHistory = true;
+                        message.success(`已恢复历史套图「${target.title}」`);
+                    }
+                }
+                if (!restoredFromHistory && draft) {
+                    applyWorkspace(draft.state);
+                }
+                if (prefill?.prefillNotes) {
+                    setCustomNotes(prefill.prefillNotes);
+                }
+                if (prefill?.prefillSize && WEDDING_RATIO_OPTIONS.some((opt) => opt.value === prefill.prefillSize)) {
+                    setSize(prefill.prefillSize);
+                }
+                if (prefill?.prefillFiles?.length) {
+                    const roles: Array<"personA" | "personB" | "pet"> = ["personA", "personB", "pet"];
+                    prefill.prefillFiles.slice(0, 3).forEach((file, idx) => {
+                        setPortraitRef(roles[idx], file);
+                    });
+                    if (prefill.prefillFiles.length === 1) {
+                        setSubjectMode("solo");
+                    } else {
+                        setSubjectMode("couple");
+                    }
+                    setSidebarOpen(true);
+                    message.success(`已带入 ${Math.min(3, prefill.prefillFiles.length)} 张参考照，选择风格即可开始拍摄`);
+                }
+                if (prefill) {
+                    navigate(location.pathname, { replace: true, state: null });
+                }
                 setHistoryItems(history);
                 hydratedRef.current = true;
             })

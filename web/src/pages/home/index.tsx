@@ -8,6 +8,7 @@ import { createCanvasNode, imageMetadata } from "@/lib/canvas/canvas-node-factor
 import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
 import { cn } from "@/lib/utils";
 import { loadHistorySnapshots, type EcomHistoryItem } from "@/pages/ecom/storage";
+import { loadWeddingHistory, type WeddingHistoryItem } from "@/pages/wedding/storage";
 import { formatRelativeTime } from "@/pages/ecom/utils";
 import { fetchPrompts, type Prompt } from "@/services/api/prompts";
 import { listEcomSuites, type SuiteIndexItem } from "@/services/api/ecom";
@@ -18,31 +19,37 @@ import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import i18n from "@/i18n";
 
-type ComposerMode = "canvas" | "ecom" | "image" | "video";
+type ComposerMode = "canvas" | "ecom" | "wedding" | "image" | "video";
 
 const COMPOSER_MODES: Array<{ key: ComposerMode; label: string; placeholder: string; icon: typeof Maximize2 }> = [
     {
         key: "canvas",
         label: "无限画布",
-        placeholder: "描述你想创作的画面、品牌视觉，按 Enter 直接进入无限画布...",
+        placeholder: "描述你想创作的画面、品牌视觉，按 Enter 直接进入无限画布（Shift + Enter 换行）...",
         icon: Maximize2,
     },
     {
         key: "ecom",
         label: "商品套图",
-        placeholder: "描述商品卖点、风格或平台需求（如：轻奢珠宝主图，黑金高级暗调质感）...",
+        placeholder: "描述商品卖点、风格或平台需求（如：轻奢珠宝主图，黑金高级暗调质感），按 Enter 进入...",
         icon: ShoppingBag,
+    },
+    {
+        key: "wedding",
+        label: "AI 婚纱照",
+        placeholder: "描述想要的婚纱氛围、季节或定制要求，拖入人物照片后按 Enter 进入婚纱工作台...",
+        icon: Heart,
     },
     {
         key: "image",
         label: "快速生图",
-        placeholder: "输入生图提示词，直接进入生图工作台开始出图...",
+        placeholder: "输入生图提示词，按 Enter 直接进入生图工作台开始出图...",
         icon: ImagePlus,
     },
     {
         key: "video",
         label: "AI 视频",
-        placeholder: "描述镜头运镜、主体动作与光影氛围，进入视频工作台创作...",
+        placeholder: "描述镜头运镜、主体动作与光影氛围，按 Enter 进入视频工作台创作...",
         icon: Video,
     },
 ];
@@ -73,7 +80,7 @@ function extractProjectCover(project: CanvasProject): { url: string; storageKey?
 
 type RecentWorkItem = {
     id: string;
-    kind: "canvas" | "ecom";
+    kind: "canvas" | "ecom" | "wedding";
     title: string;
     subtitle: string;
     coverUrl: string;
@@ -148,6 +155,8 @@ export default function IndexPage() {
 
     const [ecomHistory, setEcomHistory] = useState<EcomHistoryItem[]>([]);
     const [ecomCovers, setEcomCovers] = useState<Record<string, string>>({});
+    const [weddingHistory, setWeddingHistory] = useState<WeddingHistoryItem[]>([]);
+    const [weddingCovers, setWeddingCovers] = useState<Record<string, string>>({});
     const [featuredSuites, setFeaturedSuites] = useState<SuiteIndexItem[]>([]);
     const [suitesTotal, setSuitesTotal] = useState<number>(1173);
 
@@ -173,11 +182,14 @@ export default function IndexPage() {
 
     useEffect(() => {
         let cancelled = false;
-        void loadHistorySnapshots()
-            .then((items) => {
-                if (!cancelled) setEcomHistory(items.slice(0, 4));
-            })
-            .catch(() => {});
+        void Promise.all([
+            loadHistorySnapshots().catch(() => [] as EcomHistoryItem[]),
+            loadWeddingHistory().catch(() => [] as WeddingHistoryItem[]),
+        ]).then(([ecomItems, weddingItems]) => {
+            if (cancelled) return;
+            setEcomHistory(ecomItems.slice(0, 4));
+            setWeddingHistory(weddingItems.slice(0, 4));
+        });
         return () => {
             cancelled = true;
         };
@@ -193,6 +205,17 @@ export default function IndexPage() {
             Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
         };
     }, [ecomHistory]);
+
+    useEffect(() => {
+        const urls: Record<string, string> = {};
+        weddingHistory.forEach((item) => {
+            if (item.coverBlob) urls[item.id] = URL.createObjectURL(item.coverBlob);
+        });
+        setWeddingCovers(urls);
+        return () => {
+            Object.values(urls).forEach((url) => URL.revokeObjectURL(url));
+        };
+    }, [weddingHistory]);
 
     const sortedProjects = useMemo(
         () => [...projects].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 4),
@@ -229,8 +252,17 @@ export default function IndexPage() {
             updatedAt: item.updatedAt || 0,
             onOpen: () => navigate("/ecom"),
         }));
-        return [...canvasItems, ...ecomItems].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
-    }, [sortedProjects, ecomHistory, ecomCovers, navigate]);
+        const weddingItems: RecentWorkItem[] = weddingHistory.map((item) => ({
+            id: `wedding-${item.id}`,
+            kind: "wedding",
+            title: item.title || "AI 婚纱照",
+            subtitle: `AI 婚纱照 · ${item.successFrames}/${item.totalFrames} 张`,
+            coverUrl: weddingCovers[item.id] || "",
+            updatedAt: item.updatedAt || 0,
+            onOpen: () => navigate("/wedding", { state: { openHistoryId: item.id } }),
+        }));
+        return [...canvasItems, ...ecomItems, ...weddingItems].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 4);
+    }, [sortedProjects, ecomHistory, ecomCovers, weddingHistory, weddingCovers, navigate]);
 
     const availableTags = useMemo(() => {
         const counter = new Map<string, number>();
@@ -326,6 +358,10 @@ export default function IndexPage() {
             navigate("/ecom", { state: { prefillRequirement: clean, prefillSize: ratio, prefillFiles: files } });
             return;
         }
+        if (mode === "wedding") {
+            navigate("/wedding", { state: { prefillNotes: clean, prefillSize: ratio, prefillFiles: files } });
+            return;
+        }
         if (mode === "image") {
             navigate("/image", { state: { prefillPrompt: clean, prefillSize: ratio, prefillFiles: files } });
             return;
@@ -391,7 +427,7 @@ export default function IndexPage() {
                             value={prompt}
                             onChange={(e) => setPrompt(e.target.value)}
                             onKeyDown={(e) => {
-                                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                                     e.preventDefault();
                                     void handleStartCreate();
                                 }
@@ -544,12 +580,12 @@ export default function IndexPage() {
                                                 }}
                                             >
                                                 <div className="flex size-10 items-center justify-center rounded-xl border border-border bg-card/90 text-muted-foreground shadow-xs">
-                                                    {item.kind === "ecom" ? <ShoppingBag className="size-4" /> : <Maximize2 className="size-4" />}
+                                                    {item.kind === "ecom" ? <ShoppingBag className="size-4" /> : item.kind === "wedding" ? <Heart className="size-4" /> : <Maximize2 className="size-4" />}
                                                 </div>
                                             </div>
                                         )}
                                         <span className="absolute left-2.5 top-2.5 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
-                                            {item.kind === "ecom" ? "商品套图" : "无限画布"}
+                                            {item.kind === "ecom" ? "商品套图" : item.kind === "wedding" ? "AI 婚纱照" : "无限画布"}
                                         </span>
                                     </div>
                                     <div className="flex flex-col gap-1 px-3.5 py-3">

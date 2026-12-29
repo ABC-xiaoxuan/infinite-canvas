@@ -285,23 +285,18 @@ function AdminUsersTab() {
     const [issuedModal, setIssuedModal] = useState<IssuedBatchModal | null>(null);
 
     // Settings
-    const [inviteCode, setInviteCode] = useState("");
-    const [inviteInput, setInviteInput] = useState("");
     const [quotaMb, setQuotaMb] = useState(0);
     const [quotaInput, setQuotaInput] = useState("0");
 
     const refresh = useCallback(async () => {
         setLoading(true);
         try {
-            const [usersData, inviteData, quotaData] = await Promise.all([
+            const [usersData, quotaData] = await Promise.all([
                 serverFetch<{ users: AdminUser[]; globalDailyLimit?: number }>("/api/admin/users"),
-                serverFetch<{ inviteCode: string }>("/api/admin/invite-code"),
                 serverFetch<{ quotaMb: number }>("/api/admin/quota"),
             ]);
             setUsers(usersData.users);
             setGlobalDailyLimit(usersData.globalDailyLimit || 0);
-            setInviteCode(inviteData.inviteCode);
-            setInviteInput(inviteData.inviteCode);
             setQuotaMb(quotaData.quotaMb);
             setQuotaInput(String(quotaData.quotaMb));
         } finally {
@@ -874,36 +869,21 @@ function AdminUsersTab() {
                 </div>
             </Modal>
 
-            <Card size="small" title={t("admin.invite.title")}>
+            <Card size="small" title={t("admin.quota.title")}>
                 <Space wrap>
                     <Input
-                        className="w-64"
-                        value={inviteInput}
-                        placeholder={t("admin.invite.placeholder")}
-                        onChange={(event) => setInviteInput(event.target.value)}
+                        className="w-36"
+                        type="number"
+                        min={0}
+                        value={quotaInput}
+                        onChange={(event) => setQuotaInput(event.target.value)}
+                        addonAfter="MB"
                     />
-                    <Button type="primary" onClick={() => act(() => serverFetch("/api/admin/invite-code", serverJsonInit("PUT", { inviteCode: inviteInput })), t("admin.invite.saved"))}>
+                    <Button type="primary" onClick={() => act(() => serverFetch("/api/admin/quota", serverJsonInit("PUT", { quotaMb: Number(quotaInput) || 0 })), t("admin.quota.saved"))}>
                         {t("common.save")}
                     </Button>
-                    <Typography.Text type="secondary">{t("admin.invite.hint")}</Typography.Text>
+                    <Typography.Text type="secondary">{t("admin.quota.hint", { current: formatBytes(quotaMb * 1024 * 1024) })}</Typography.Text>
                 </Space>
-                <div className="mt-3">
-                    <Space wrap>
-                        <Typography.Text>{t("admin.quota.title")}</Typography.Text>
-                        <Input
-                            className="w-32"
-                            type="number"
-                            min={0}
-                            value={quotaInput}
-                            onChange={(event) => setQuotaInput(event.target.value)}
-                            addonAfter="MB"
-                        />
-                        <Button onClick={() => act(() => serverFetch("/api/admin/quota", serverJsonInit("PUT", { quotaMb: Number(quotaInput) || 0 })), t("admin.quota.saved"))}>
-                            {t("common.save")}
-                        </Button>
-                        <Typography.Text type="secondary">{t("admin.quota.hint", { current: formatBytes(quotaMb * 1024 * 1024) })}</Typography.Text>
-                    </Space>
-                </div>
             </Card>
 
             {/* 单个新建账号弹窗 */}
@@ -1261,8 +1241,6 @@ function AdminUsersTab() {
                     </div>
                 ) : null}
             </Modal>
-
-            <span className="hidden">{inviteCode}</span>
         </div>
     );
 }

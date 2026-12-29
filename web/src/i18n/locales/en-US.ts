@@ -405,7 +405,7 @@ export default {
             records: "{{count}} records",
             refresh: "Refresh usage",
             readFailed: "Failed to read local storage",
-            stores: { appState: "App state", images: "Image files", imagePreviews: "Image thumbnails", media: "Audio and video files", imageLogs: "Image history", videoLogs: "Video history", promptCache: "Prompt cache" },
+            stores: { appState: "App state", images: "Image files", imagePreviews: "Image thumbnails", media: "Audio and video files", imageLogs: "Image history", videoLogs: "Video history", ecomWorkspace: "E-com suite drafts & history", weddingWorkspace: "AI wedding drafts & history", promptCache: "Prompt cache" },
         },
         promptSources: {
             add: "Add source",

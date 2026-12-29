@@ -1,5 +1,6 @@
-import { FolderPlus, Search } from "lucide-react";
+import { FolderPlus, Search, Sparkles } from "lucide-react";
 import { type ReactNode, type UIEvent, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { App, Button, Empty, Input, Spin, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -7,18 +8,24 @@ import { PromptCard } from "@/components/prompts/prompt-card";
 import { usePromptList } from "@/components/prompts/use-prompt-list";
 import { PromptDetailDialog } from "./components/prompt-detail-dialog";
 import { useCopyText } from "@/hooks/use-copy-text";
+import { createCanvasNode } from "@/lib/canvas/canvas-node-factory";
 import { cn } from "@/lib/utils";
+import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@/services/api/prompts";
+import { CanvasNodeType } from "@/types/canvas";
 
 export default function PromptsPage() {
     const { message } = App.useApp();
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const [titleKeyword, setTitleKeyword] = useState("");
     const [selectedTags, setSelectedTags] = useState<string[]>([]);
     const [selectedCategory, setSelectedCategory] = useState(ALL_PROMPTS_OPTION);
     const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null);
     const addAsset = useAssetStore((state) => state.addAsset);
+    const createProject = useCanvasStore((state) => state.createProject);
+    const updateProject = useCanvasStore((state) => state.updateProject);
     const copyText = useCopyText();
     const { query, items: promptItems, tags: promptTags, categories: promptCategoryOptions, total: totalPrompts } = usePromptList({ keyword: titleKeyword, tags: selectedTags, category: selectedCategory });
 
@@ -34,6 +41,20 @@ export default function PromptsPage() {
     const savePromptAsset = (item: Prompt) => {
         addAsset({ kind: "text", title: item.title, coverUrl: item.coverUrl, tags: item.tags, source: item.category, data: { content: item.prompt }, metadata: { source: "prompt-library", promptId: item.id, githubUrl: item.githubUrl } });
         message.success(t("common.addedToAssets"));
+    };
+
+    const usePromptInImage = (item: Prompt) => {
+        setSelectedPrompt(null);
+        navigate("/image", { state: { prefillPrompt: item.prompt } });
+    };
+
+    const openPromptInCanvas = (item: Prompt) => {
+        const title = (item.title || item.prompt).trim().slice(0, 16) || "灵感创作";
+        const projectId = createProject(title);
+        const genNode = createCanvasNode(CanvasNodeType.Image, { x: 420, y: 260 }, { prompt: item.prompt });
+        updateProject(projectId, { nodes: [genNode], connections: [] });
+        setSelectedPrompt(null);
+        navigate(`/canvas/${projectId}`);
     };
 
     const handleListScroll = (event: UIEvent<HTMLDivElement>) => {
@@ -65,14 +86,40 @@ export default function PromptsPage() {
                         <section className="min-w-0">
                             <Input size="large" prefix={<Search className="size-4 text-muted-foreground" />} value={titleKeyword} placeholder={t("prompts.search")} onChange={(event) => setTitleKeyword(event.target.value)} />
                             {query.isLoading ? <div className="flex h-60 items-center justify-center"><Spin /></div> : null}
-                            {!query.isLoading ? <div className="mt-5"><PromptGrid items={promptItems} onOpen={setSelectedPrompt} renderActions={(item) => <Button type="text" size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => savePromptAsset(item)}>{t("common.addToAssets")}</Button>} onCopy={(item) => copyText(item.prompt, t("common.promptCopied"))} emptyText={t("prompts.empty")} /></div> : null}
+                            {!query.isLoading ? (
+                                <div className="mt-5">
+                                    <PromptGrid
+                                        items={promptItems}
+                                        onOpen={setSelectedPrompt}
+                                        renderActions={(item) => (
+                                            <>
+                                                <Button type="text" size="small" icon={<Sparkles className="size-3.5" />} onClick={() => usePromptInImage(item)}>
+                                                    做同款
+                                                </Button>
+                                                <Button type="text" size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => savePromptAsset(item)}>
+                                                    {t("common.addToAssets")}
+                                                </Button>
+                                            </>
+                                        )}
+                                        onCopy={(item) => copyText(item.prompt, t("common.promptCopied"))}
+                                        emptyText={t("prompts.empty")}
+                                    />
+                                </div>
+                            ) : null}
                             <div className="mt-6 text-center text-xs text-muted-foreground">{query.isFetchingNextPage ? t("prompts.loading") : query.hasNextPage ? t("prompts.loadMore") : promptItems.length > 0 ? t("prompts.end") : null}</div>
                         </section>
                     </div>
                 </div>
             </main>
 
-            <PromptDetailDialog prompt={selectedPrompt} onClose={() => setSelectedPrompt(null)} onCopy={(prompt) => copyText(prompt, t("common.promptCopied"))} onSaveAsset={savePromptAsset} />
+            <PromptDetailDialog
+                prompt={selectedPrompt}
+                onClose={() => setSelectedPrompt(null)}
+                onCopy={(prompt) => copyText(prompt, t("common.promptCopied"))}
+                onSaveAsset={savePromptAsset}
+                onUseInImage={usePromptInImage}
+                onOpenInCanvas={openPromptInCanvas}
+            />
         </div>
     );
 }

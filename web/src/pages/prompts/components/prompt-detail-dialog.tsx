@@ -1,10 +1,24 @@
-import { Copy, FileText, FolderPlus } from "lucide-react";
+import { ArrowUpRight, Copy, FileText, FolderPlus, Sparkles } from "lucide-react";
 import { Button, Modal, Space, Tag } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { formatPromptDate, type Prompt } from "@/services/api/prompts";
 
-export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { prompt: Prompt | null; onClose: () => void; onCopy: (prompt: string) => void; onSaveAsset?: (prompt: Prompt) => void }) {
+export function PromptDetailDialog({
+    prompt,
+    onClose,
+    onCopy,
+    onSaveAsset,
+    onUseInImage,
+    onOpenInCanvas,
+}: {
+    prompt: Prompt | null;
+    onClose: () => void;
+    onCopy: (prompt: string) => void;
+    onSaveAsset?: (prompt: Prompt) => void;
+    onUseInImage?: (prompt: Prompt) => void;
+    onOpenInCanvas?: (prompt: Prompt) => void;
+}) {
     const { i18n, t } = useTranslation();
 
     return (
@@ -30,7 +44,17 @@ export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { p
                     </div>
                     <div className="shrink-0 pt-4">
                         <Space wrap>
-                            <Button type="primary" icon={<Copy className="size-4" />} onClick={() => onCopy(prompt.prompt)}>
+                            {onUseInImage ? (
+                                <Button type="primary" icon={<Sparkles className="size-4" />} onClick={() => onUseInImage(prompt)}>
+                                    做同款
+                                </Button>
+                            ) : null}
+                            {onOpenInCanvas ? (
+                                <Button icon={<ArrowUpRight className="size-4" />} onClick={() => onOpenInCanvas(prompt)}>
+                                    进画布
+                                </Button>
+                            ) : null}
+                            <Button type={onUseInImage ? "default" : "primary"} icon={<Copy className="size-4" />} onClick={() => onCopy(prompt.prompt)}>
                                 {t("common.copyPrompt")}
                             </Button>
                             {onSaveAsset ? (

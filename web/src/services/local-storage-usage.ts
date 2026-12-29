@@ -56,9 +56,29 @@ function readStoreUsage(store: IDBObjectStore) {
     });
 }
 
-function valueBytes(value: unknown) {
+const textEncoder = new TextEncoder();
+
+function valueBytes(value: unknown, seen = new WeakSet<object>()): number {
+    if (value == null) return 0;
+    if (typeof value === "string") return textEncoder.encode(value).byteLength;
+    if (typeof value === "number" || typeof value === "boolean") return 8;
     if (value instanceof Blob) return value.size;
     if (value instanceof ArrayBuffer) return value.byteLength;
     if (ArrayBuffer.isView(value)) return value.byteLength;
-    return new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value)).byteLength;
+    if (value instanceof Date) return 24;
+    if (typeof value === "object") {
+        if (seen.has(value)) return 0;
+        seen.add(value);
+        if (Array.isArray(value)) {
+            let total = 2;
+            for (const item of value) total += valueBytes(item, seen);
+            return total;
+        }
+        let total = 2;
+        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            total += textEncoder.encode(key).byteLength + 2 + valueBytes(item, seen);
+        }
+        return total;
+    }
+    return 0;
 }
