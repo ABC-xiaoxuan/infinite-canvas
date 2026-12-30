@@ -1,7 +1,7 @@
 export default {
     meta: {
-        title: "无限画布",
-        description: "一个无限画布创作工具",
+        title: "拾光画布",
+        description: "拾光画布 · AI 视觉创作与无限画布工作室",
     },
     theme: { toggle: "切换主题" },
     common: {
@@ -587,7 +587,7 @@ export default {
     },
     
     auth: {
-        title: "登录无限画布",
+        title: "登录拾光画布",
         description: "模型配置与作品数据保存在服务器，换浏览器或设备登录后自动恢复。",
         username: "用户名",
         password: "密码",

@@ -120,7 +120,7 @@ export default function LoginPage() {
                         />
                     </div>
                     <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                        {mode === "setup" ? "初始化管理员账号" : mode === "register" ? "注册无限画布账号" : "登录无限画布"}
+                        {mode === "setup" ? "初始化管理员账号" : mode === "register" ? "注册拾光画布账号" : "登录拾光画布"}
                     </h1>
                     <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                         {mode === "register"
