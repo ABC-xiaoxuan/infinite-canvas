@@ -1,8 +1,9 @@
-import { Button, Drawer, Input, Segmented, Select, Space } from "antd";
-import { ListPlus, Trash2 } from "lucide-react";
+import { App, Button, Drawer, Input, Segmented, Select, Space } from "antd";
+import { ListPlus, RefreshCw, Trash2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { fetchChannelModels } from "@/services/api/image";
 import { defaultBaseUrlForApiFormat, guessCapability, normalizeChannelModels, type ApiCallFormat, type ChannelModel, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
 import { ModelSelectModal } from "./model-select-modal";
 
@@ -11,9 +12,12 @@ const ModelScriptEditor = lazy(() => import("./model-script-editor").then((m) =>
 type ScriptTarget = { name: string; capability: ModelCapability; value: string };
 
 export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: boolean; channel: ModelChannel | null; onSave: (channel: ModelChannel) => void; onClose: () => void }) {
+    const { message } = App.useApp();
     const { t } = useTranslation();
     const [draft, setDraft] = useState<ModelChannel | null>(channel);
     const [selectOpen, setSelectOpen] = useState(false);
+    const [fetchingModels, setFetchingModels] = useState(false);
+    const [prefetchedModels, setPrefetchedModels] = useState<string[] | null>(null);
     const [scriptTarget, setScriptTarget] = useState<ScriptTarget | null>(null);
     const apiFormatOptions: Array<{ label: string; value: ApiCallFormat }> = [
         { label: "OpenAI", value: "openai" },
@@ -22,7 +26,11 @@ export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: 
     const capabilityOptions: Array<{ label: string; value: ModelCapability }> = ["image", "video", "text", "audio"].map((value) => ({ label: t(`config.channelEditor.capabilities.${value}`), value: value as ModelCapability }));
 
     useEffect(() => {
-        if (open && channel) setDraft(channel);
+        if (open && channel) {
+            setDraft(channel);
+            setPrefetchedModels(null);
+            setSelectOpen(false);
+        }
     }, [open, channel]);
 
     if (!draft) return null;
@@ -47,6 +55,28 @@ export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: 
     const save = () => {
         onSave({ ...draft, name: draft.name.trim() || t("config.channels.unnamed"), models: normalizeChannelModels(draft.models) });
         onClose();
+    };
+
+    const handleQuickFetchModels = async () => {
+        if (!draft.baseUrl.trim() || !draft.apiKey.trim()) {
+            message.error(t("config.modelSelect.missingConfig"));
+            return;
+        }
+        setFetchingModels(true);
+        try {
+            const models = await fetchChannelModels(draft);
+            setPrefetchedModels(models);
+            setSelectOpen(true);
+            if (models.length > 0) {
+                message.success(t("config.modelSelect.fetched", { count: models.length }));
+            } else {
+                message.warning(t("config.modelSelect.fetchedEmptyList"));
+            }
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("config.modelSelect.fetchFailed"));
+        } finally {
+            setFetchingModels(false);
+        }
     };
 
     return (
@@ -82,6 +112,12 @@ export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: 
                     <span className="mb-1 block text-sm font-medium">API Key</span>
                     <Input.Password value={draft.apiKey} onChange={(event) => patch({ apiKey: event.target.value })} placeholder="sk-..." />
                 </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5 md:col-span-2">
+                    <span className="text-xs text-muted-foreground">{t("config.channelEditor.quickFetchHint")}</span>
+                    <Button type="primary" size="small" icon={<RefreshCw className="size-3.5" />} loading={fetchingModels} onClick={() => void handleQuickFetchModels()}>
+                        {t("config.channelEditor.quickFetch")}
+                    </Button>
+                </div>
             </div>
 
             <div className="mt-6 mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -89,7 +125,7 @@ export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: 
                     <div className="text-sm font-semibold">{t("config.channelEditor.models")}</div>
                     <div className="mt-0.5 text-xs text-muted-foreground">{t("config.channelEditor.modelDescription", { count: draft.models.length })}</div>
                 </div>
-                <Button type="primary" icon={<ListPlus className="size-4" />} onClick={() => setSelectOpen(true)}>
+                <Button icon={<ListPlus className="size-4" />} onClick={() => { setPrefetchedModels(null); setSelectOpen(true); }}>
                     {t("config.channelEditor.selectModels")}
                 </Button>
             </div>
@@ -115,7 +151,17 @@ export function ChannelEditorDrawer({ open, channel, onSave, onClose }: { open: 
                 )}
             </div>
 
-            <ModelSelectModal open={selectOpen} channel={draft} selectedNames={draft.models.map((model) => model.name)} onConfirm={applySelection} onClose={() => setSelectOpen(false)} />
+            <ModelSelectModal
+                open={selectOpen}
+                channel={draft}
+                selectedNames={draft.models.map((model) => model.name)}
+                initialFetched={prefetchedModels}
+                onConfirm={applySelection}
+                onClose={() => {
+                    setSelectOpen(false);
+                    setPrefetchedModels(null);
+                }}
+            />
 
             {scriptTarget ? (
                 <Suspense fallback={null}>

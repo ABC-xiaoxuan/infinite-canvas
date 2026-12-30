@@ -6,7 +6,7 @@ import { Hono } from "hono";
 
 import { db } from "../db";
 import { listBackups, runBackup } from "../lib/backup";
-import { getGlobalModelConfig, saveGlobalModelConfig } from "../lib/global-config";
+import { getGlobalModelConfig, MANAGED_KEY_PLACEHOLDER, saveGlobalModelConfig } from "../lib/global-config";
 import { hashPassword } from "../lib/hash";
 import {
     buildPriceMap,
@@ -477,6 +477,191 @@ function gcOrphanFiles() {
         void statSync;
     }
 }
+
+const FETCH_MODELS_TIMEOUT_MS = 20_000;
+
+function buildUpstreamModelsUrl(rawBaseUrl: string, apiFormat: "openai" | "gemini", apiKey: string): { requestUrl: URL; displayUrl: string } {
+    const parsed = new URL(rawBaseUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("invalid-protocol");
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    const lowerPath = cleanPath.toLowerCase();
+    let nextPath: string;
+    if (apiFormat === "gemini") {
+        if (lowerPath.endsWith("/models")) nextPath = cleanPath;
+        else if (lowerPath.endsWith("/v1") || lowerPath.endsWith("/v1beta") || lowerPath.endsWith("/v1alpha")) nextPath = `${cleanPath}/models`;
+        else nextPath = `${cleanPath}/v1beta/models`;
+    } else {
+        if (lowerPath.endsWith("/models")) nextPath = cleanPath;
+        else if (lowerPath.endsWith("/v1")) nextPath = `${cleanPath}/models`;
+        else nextPath = `${cleanPath}/v1/models`;
+    }
+    const requestUrl = new URL(`${parsed.origin}${nextPath}`);
+    parsed.searchParams.forEach((value, key) => requestUrl.searchParams.set(key, value));
+    const displayUrl = requestUrl.toString();
+    if (apiFormat === "gemini") {
+        requestUrl.searchParams.set("key", apiKey);
+        if (!requestUrl.searchParams.has("pageSize")) requestUrl.searchParams.set("pageSize", "1000");
+    }
+    return { requestUrl, displayUrl };
+}
+
+function extractUpstreamErrorMessage(parsed: unknown, rawText: string): string {
+    if (parsed && typeof parsed === "object") {
+        const obj = parsed as Record<string, unknown>;
+        const err = obj.error;
+        if (typeof err === "string" && err.trim()) return err.trim().slice(0, 200);
+        if (err && typeof err === "object" && typeof (err as { message?: unknown }).message === "string") {
+            const msg = (err as { message: string }).message.trim();
+            if (msg) return msg.slice(0, 200);
+        }
+        if (typeof obj.message === "string" && obj.message.trim()) return obj.message.trim().slice(0, 200);
+        if (typeof obj.msg === "string" && obj.msg.trim()) return obj.msg.trim().slice(0, 200);
+    }
+    const trimmed = rawText.trim();
+    if (trimmed && !trimmed.startsWith("<")) return trimmed.slice(0, 160);
+    return "";
+}
+
+function formatUpstreamHttpError(status: number, detail: string): string {
+    const suffix = detail ? `：${detail}` : "";
+    if (status === 401) return `认证失败（HTTP 401）：API Key 无效或已过期${detail ? `（${detail}）` : ""}`;
+    if (status === 403) return `无权访问（HTTP 403）：密钥权限不足或被上游拦截${detail ? `（${detail}）` : ""}`;
+    if (status === 404) return `模型列表接口不存在（HTTP 404）：请确认协议类型与接口地址是否正确${detail ? `（${detail}）` : ""}`;
+    if (status === 429) return `上游限流或额度不足（HTTP 429）${suffix}`;
+    if (status >= 500) return `上游服务异常（HTTP ${status}）${suffix}`;
+    return `拉取模型失败（HTTP ${status}）${suffix}`;
+}
+
+adminRoutes.post("/model-config/fetch-models", async (c) => {
+    const admin = c.get("user") as AuthUser;
+    const body = await c.req
+        .json<{ baseUrl?: string; apiKey?: string; apiFormat?: string; channelId?: string }>()
+        .catch(() => ({ baseUrl: "", apiKey: "", apiFormat: "openai", channelId: "" }));
+
+    const rawBaseUrl = (body.baseUrl || "").trim();
+    let apiKey = (body.apiKey || "").trim();
+    const apiFormat: "openai" | "gemini" = body.apiFormat === "gemini" ? "gemini" : "openai";
+
+    if (apiKey === MANAGED_KEY_PLACEHOLDER && body.channelId) {
+        const stored = getGlobalModelConfig().config?.channels.find((ch) => ch.id === body.channelId);
+        apiKey = stored?.apiKey?.trim() || "";
+    }
+
+    if (!rawBaseUrl || !apiKey) {
+        return c.json({ ok: false, error: "请先填写接口地址和 API Key" }, 400);
+    }
+
+    let requestUrl: URL;
+    let displayUrl: string;
+    try {
+        ({ requestUrl, displayUrl } = buildUpstreamModelsUrl(rawBaseUrl, apiFormat, apiKey));
+    } catch {
+        return c.json({ ok: false, error: "接口地址格式无效，请以 http:// 或 https:// 开头" }, 400);
+    }
+
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (apiFormat === "gemini") {
+        headers["x-goog-api-key"] = apiKey;
+    } else {
+        headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, FETCH_MODELS_TIMEOUT_MS);
+    const onClientAbort = () => controller.abort();
+    c.req.raw.signal.addEventListener("abort", onClientAbort, { once: true });
+
+    let upstreamRes: Response;
+    let rawText = "";
+    try {
+        upstreamRes = await fetch(requestUrl, {
+            method: "GET",
+            headers,
+            redirect: "follow",
+            signal: controller.signal,
+        });
+        rawText = await upstreamRes.text();
+    } catch (error) {
+        if (timedOut) {
+            return c.json({ ok: false, error: "请求上游超时（超过 20 秒），请检查接口地址或网络连通性" }, 502);
+        }
+        const err = error as { code?: string; message?: string; cause?: { code?: string; message?: string } };
+        const code = err?.cause?.code || err?.code || "";
+        if (code === "ENOTFOUND") {
+            return c.json({ ok: false, error: `无法解析域名「${requestUrl.hostname}」，请检查接口地址拼写` }, 502);
+        }
+        if (code === "ECONNREFUSED") {
+            return c.json({ ok: false, error: `无法连接到 ${requestUrl.host}（连接被拒绝），请确认上游服务已启动` }, 502);
+        }
+        if (code === "ECONNRESET" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") {
+            return c.json({ ok: false, error: `连接上游 ${requestUrl.host} 中断或超时，请稍后重试` }, 502);
+        }
+        if (code.includes("CERT") || code.includes("TLS") || code.includes("SSL")) {
+            return c.json({ ok: false, error: "上游 HTTPS 证书校验失败，请检查接口地址与证书配置" }, 502);
+        }
+        const reason = err?.cause?.message || err?.message || "网络不可达";
+        return c.json({ ok: false, error: `无法连接上游接口：${reason}` }, 502);
+    } finally {
+        clearTimeout(timer);
+        c.req.raw.signal.removeEventListener("abort", onClientAbort);
+    }
+
+    let parsed: unknown = null;
+    if (rawText.trim()) {
+        try {
+            parsed = JSON.parse(rawText);
+        } catch {
+            parsed = null;
+        }
+    }
+
+    if (!upstreamRes.ok) {
+        const detail = extractUpstreamErrorMessage(parsed, rawText);
+        return c.json({ ok: false, error: formatUpstreamHttpError(upstreamRes.status, detail) }, 502);
+    }
+
+    if (parsed === null) {
+        return c.json({ ok: false, error: "上游返回的不是有效的 JSON 模型列表（可能地址填错或被防火墙拦截）" }, 502);
+    }
+
+    const seen = new Set<string>();
+    if (apiFormat === "gemini") {
+        const payload = parsed as { models?: unknown; error?: unknown };
+        if (payload.error && !Array.isArray(payload.models)) {
+            return c.json({ ok: false, error: `上游返回错误：${extractUpstreamErrorMessage(parsed, rawText) || "未知错误"}` }, 502);
+        }
+        const rawList = Array.isArray(payload.models) ? payload.models : [];
+        for (const item of rawList) {
+            const rawName = typeof item === "string" ? item : String((item as { name?: unknown; id?: unknown })?.name || (item as { id?: unknown })?.id || "");
+            const clean = rawName.trim().replace(/^models\//, "");
+            if (clean) seen.add(clean);
+        }
+    } else {
+        const payload = parsed as { data?: unknown; error?: unknown };
+        const rawList = Array.isArray(payload?.data) ? payload.data : Array.isArray(parsed) ? parsed : null;
+        if (!rawList) {
+            if (payload?.error) {
+                return c.json({ ok: false, error: `上游返回错误：${extractUpstreamErrorMessage(parsed, rawText) || "未知错误"}` }, 502);
+            }
+            return c.json({ ok: false, error: "上游返回格式异常，未找到模型列表字段（data），请确认协议类型是否正确" }, 502);
+        }
+        for (const item of rawList) {
+            const rawName = typeof item === "string" ? item : String((item as { id?: unknown; name?: unknown })?.id || (item as { name?: unknown })?.name || "");
+            const clean = rawName.trim();
+            if (clean) seen.add(clean);
+        }
+    }
+
+    const models = [...seen].sort((a, b) => a.localeCompare(b));
+    audit(admin.username, "admin_fetch_models", requestUrl.host, `format:${apiFormat};count:${models.length}`);
+    return c.json({ ok: true, data: { models, endpoint: displayUrl } });
+});
 
 adminRoutes.get("/model-config", (c) => {
     const { config, initialized } = getGlobalModelConfig();

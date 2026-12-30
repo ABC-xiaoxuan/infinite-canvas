@@ -524,6 +524,8 @@ export default {
             models: "Provider models",
             modelDescription: "{{count}} selected; assign a capability to each model and optionally customize its request script.",
             selectModels: "Select models",
+            quickFetch: "Fetch models",
+            quickFetchHint: "Fetch upstream models directly after filling the endpoint and API key, without saving first.",
             scriptReady: "Script set",
             script: "Request script",
             empty: "Select models to fetch or manually add models.",
@@ -537,6 +539,7 @@ export default {
         modelSelect: {
             missingConfig: "Enter an API endpoint and API key first",
             fetched: "Fetched {{count}} models",
+            fetchedEmptyList: "Connected to upstream, but the model list is empty. Add model names manually below.",
             fetchFailed: "Failed to fetch models",
             title: "Select provider models",
             selected: "{{selected}} / {{total}} selected",

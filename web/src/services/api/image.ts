@@ -2,6 +2,8 @@ import axios from "axios";
 
 import i18n from "@/i18n";
 import { resolveModelRequestConfig, resolveModelScript, withAiProxy, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { useUserStore } from "@/stores/use-user-store";
+import { serverFetch, serverJsonInit } from "./server-client";
 import { normalizePluginImages, runModelPlugin } from "./model-plugin";
 import { nanoid } from "nanoid";
 import { dataUrlToFile } from "@/lib/image-utils";
@@ -888,6 +890,18 @@ export async function fetchImageModels(config: Pick<AiConfig, "baseUrl" | "apiKe
 }
 
 export async function fetchChannelModels(channel: ModelChannel) {
+    if (useUserStore.getState().user?.role === "admin") {
+        const res = await serverFetch<{ models: string[] }>(
+            "/api/admin/model-config/fetch-models",
+            serverJsonInit("POST", {
+                baseUrl: channel.baseUrl,
+                apiKey: channel.apiKey,
+                apiFormat: channel.apiFormat,
+                channelId: channel.id,
+            }),
+        );
+        return Array.isArray(res.models) ? res.models : [];
+    }
     return fetchImageModels({ baseUrl: channel.baseUrl, apiKey: channel.apiKey, apiFormat: channel.apiFormat });
 }
 

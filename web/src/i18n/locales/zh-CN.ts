@@ -524,6 +524,8 @@ export default {
             models: "渠道模型",
             modelDescription: "已选 {{count}} 个；为每个模型指定能力并可自定义调用脚本。",
             selectModels: "选择模型",
+            quickFetch: "一键拉取模型",
+            quickFetchHint: "填完接口地址和 API Key 后，无需先保存即可直接从上游拉取可用模型。",
             scriptReady: "脚本已设",
             script: "调用脚本",
             empty: "点击「选择模型」拉取或手动增加模型。",
@@ -537,6 +539,7 @@ export default {
         modelSelect: {
             missingConfig: "请先填写接口地址和 API Key",
             fetched: "已拉取 {{count}} 个模型",
+            fetchedEmptyList: "上游接口已连通，但返回的模型列表为空，可在下方手动添加模型名称",
             fetchFailed: "拉取模型失败",
             title: "选择渠道模型",
             selected: "已选择 {{selected}} / {{total}}",

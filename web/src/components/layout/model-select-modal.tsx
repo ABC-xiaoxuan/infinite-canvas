@@ -4,10 +4,24 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { fetchChannelModels } from "@/services/api/image";
-import type { ModelChannel } from "@/stores/use-config-store";
+import { guessCapability, type ModelChannel } from "@/stores/use-config-store";
 
 // Channel model selector: fetch upstream models or add them manually, then include checked models in the channel list.
-export function ModelSelectModal({ open, channel, selectedNames, onConfirm, onClose }: { open: boolean; channel: ModelChannel | null; selectedNames: string[]; onConfirm: (names: string[]) => void; onClose: () => void }) {
+export function ModelSelectModal({
+    open,
+    channel,
+    selectedNames,
+    initialFetched,
+    onConfirm,
+    onClose,
+}: {
+    open: boolean;
+    channel: ModelChannel | null;
+    selectedNames: string[];
+    initialFetched?: string[] | null;
+    onConfirm: (names: string[]) => void;
+    onClose: () => void;
+}) {
     const { message } = App.useApp();
     const { t } = useTranslation();
     const [existing, setExisting] = useState<string[]>([]);
@@ -20,13 +34,14 @@ export function ModelSelectModal({ open, channel, selectedNames, onConfirm, onCl
 
     useEffect(() => {
         if (!open) return;
+        const preset = Array.isArray(initialFetched) ? initialFetched : [];
         setExisting(selectedNames);
-        setFetched([]);
+        setFetched(preset);
         setSelected(new Set(selectedNames));
-        setActiveTab(selectedNames.length ? "existing" : "new");
+        setActiveTab(initialFetched !== undefined && initialFetched !== null ? "new" : selectedNames.length ? "existing" : "new");
         setSearch("");
         setManual("");
-    }, [open, selectedNames]);
+    }, [open, selectedNames, initialFetched]);
 
     const currentList = activeTab === "new" ? fetched : existing;
     const visibleList = useMemo(() => {
@@ -70,7 +85,11 @@ export function ModelSelectModal({ open, channel, selectedNames, onConfirm, onCl
             const models = await fetchChannelModels(channel);
             setFetched(models);
             setActiveTab("new");
-            message.success(t("config.modelSelect.fetched", { count: models.length }));
+            if (models.length > 0) {
+                message.success(t("config.modelSelect.fetched", { count: models.length }));
+            } else {
+                message.warning(t("config.modelSelect.fetchedEmptyList"));
+            }
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("config.modelSelect.fetchFailed"));
         } finally {
@@ -140,9 +159,14 @@ export function ModelSelectModal({ open, channel, selectedNames, onConfirm, onCl
             {visibleList.length ? (
                 <div className="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-2">
                     {visibleList.map((name) => (
-                        <Checkbox key={name} checked={selected.has(name)} onChange={(event) => toggle(name, event.target.checked)}>
-                            <span className="truncate" title={name}>
-                                {name}
+                        <Checkbox key={name} checked={selected.has(name)} onChange={(event) => toggle(name, event.target.checked)} className="min-w-0 [&>span:last-child]:min-w-0 [&>span:last-child]:overflow-hidden">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate" title={name}>
+                                    {name}
+                                </span>
+                                <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
+                                    {t(`config.channelEditor.capabilities.${guessCapability(name)}`)}
+                                </span>
                             </span>
                         </Checkbox>
                     ))}
